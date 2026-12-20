@@ -173,7 +173,17 @@ fn extract_ffmpeg_zip(zip_path: &Path, bin_dir: &Path) -> Result<(), AppError> {
                 "Tente baixar novamente.",
             )
         })?;
-        let name = entry.name().to_ascii_lowercase();
+        let name = entry
+            .name()
+            .map_err(|e| {
+                AppError::new(
+                    ErrorModule::Ffmpeg,
+                    "ffmpeg_zip_entry_failed",
+                    format!("Nome de entrada inválido no zip: {e}"),
+                    "Tente baixar novamente.",
+                )
+            })?
+            .to_ascii_lowercase();
         let target_file = if name.ends_with("/bin/ffmpeg.exe") || name == "ffmpeg.exe" {
             Some("ffmpeg.exe")
         } else if name.ends_with("/bin/ffprobe.exe") || name == "ffprobe.exe" {
