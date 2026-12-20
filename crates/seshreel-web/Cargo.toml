@@ -19,6 +19,7 @@ seshreel-core.workspace = true
 seshreel-db.workspace = true
 seshreel-destination.workspace = true
 seshreel-logging.workspace = true
+seshreel-media.workspace = true
 seshreel-obs.workspace = true
 seshreel-watcher.workspace = true
 tokio.workspace = true

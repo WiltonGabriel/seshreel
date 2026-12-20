@@ -1,0 +1,95 @@
+pub mod ai;
+pub mod destination;
+pub mod obs;
+pub mod rules;
+pub mod studio;
+pub mod ui;
+
+pub use ai::{AiConfig, AiProviderKind, CliPreset};
+pub use destination::{DestinationConfig, DestinationMode, YoutubePrivacy};
+pub use obs::ObsConfig;
+pub use rules::{RecordingRulesConfig, StorageLimitAction};
+pub use studio::{EditingConfig, EditingPreset, ThumbnailConfig, ThumbnailStyle, VideoFormatOverride};
+pub use ui::{LanguagePreference, NotificationConfig, ThemePreference, UiConfig};
+
+pub use crate::prompts::{
+    DEFAULT_CREATOR_SYSTEM_PROMPT_EN, DEFAULT_CREATOR_SYSTEM_PROMPT_PT,
+    DEFAULT_EDIT_SYSTEM_PROMPT_EN, DEFAULT_EDIT_SYSTEM_PROMPT_PT, DEFAULT_SYSTEM_PROMPT,
+    DEFAULT_SYSTEM_PROMPT_EN, DEFAULT_THUMBNAIL_SYSTEM_PROMPT_EN,
+    DEFAULT_THUMBNAIL_SYSTEM_PROMPT_PT,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AppMode {
+    #[default]
+    Obs,
+    Creator,
+    Both,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AppConfig {
+    pub mode: AppMode,
+    pub server: ServerConfig,
+    pub obs: ObsConfig,
+    pub rules: RecordingRulesConfig,
+    pub destination: DestinationConfig,
+    pub ai: AiConfig,
+    pub editing: EditingConfig,
+    pub thumbnail: ThumbnailConfig,
+    pub notifications: NotificationConfig,
+    pub ui: UiConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerConfig {
+    pub host: String,
+    pub port: u16,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            host: "127.0.0.1".to_string(),
+            port: 48765,
+        }
+    }
+}
+
+/// Sanitized configuration view guaranteed free of any secret values.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SanitizedConfig {
+    pub config: AppConfig,
+    pub secrets_configured: Vec<String>,
+}
+
+impl AppConfig {
+    pub fn sanitized(&self, configured_secret_keys: Vec<String>) -> SanitizedConfig {
+        SanitizedConfig {
+            config: self.clone(),
+            secrets_configured: configured_secret_keys,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_safe_and_non_invasive() {
+        let cfg = AppConfig::default();
+        assert_eq!(cfg.server.host, "127.0.0.1");
+        assert_eq!(cfg.server.port, 48765);
+        assert!(cfg.obs.respect_manual_recording);
+        assert!(cfg.ui.launch_at_login);
+        assert_eq!(cfg.rules.disk_guard_min_gb, 10);
+        assert_eq!(cfg.rules.split_interval_mins, 60);
+        assert_eq!(cfg.destination.mode, DestinationMode::Local);
+        assert_eq!(cfg.ai.frame_count, 12);
+    }
+}

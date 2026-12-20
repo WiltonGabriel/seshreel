@@ -69,7 +69,46 @@ pub fn discover_session_files(
     }
 
     found.sort_by_key(|(mtime, _)| *mtime);
-    found.into_iter().map(|(_, p)| p).collect()
+    dedupe_remux_pairs(found.into_iter().map(|(_, p)| p).collect(), primary_output)
+}
+
+/// Deduplicates OBS auto-remux pairs (e.g. `2026-12-20.mkv` + `2026-12-20.mp4`),
+/// preferring `primary_output` or `.mp4` over `.mkv`.
+pub fn dedupe_remux_pairs(files: Vec<PathBuf>, primary_output: Option<&str>) -> Vec<PathBuf> {
+    let mut best_by_stem: std::collections::HashMap<String, PathBuf> = std::collections::HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    let primary_path = primary_output.map(Path::new);
+
+    for path in files {
+        let stem_key = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let parent_key = path
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        let key = format!("{parent_key}::{stem_key}");
+
+        if let Some(existing) = best_by_stem.get(&key) {
+            let new_is_primary = primary_path.is_some_and(|p| p == path.as_path());
+            let old_is_primary = primary_path.is_some_and(|p| p == existing.as_path());
+            let new_is_mp4 = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("mp4"));
+            let old_is_mp4 = existing.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("mp4"));
+            if (new_is_primary && !old_is_primary) || (!old_is_primary && new_is_mp4 && !old_is_mp4) {
+                best_by_stem.insert(key, path);
+            }
+        } else {
+            order.push(key.clone());
+            best_by_stem.insert(key, path);
+        }
+    }
+
+    order
+        .into_iter()
+        .filter_map(|k| best_by_stem.remove(&k))
+        .collect()
 }
 
 /// Plans lossless short-tail merging when the trailing segment is shorter than `short_tail_merge_mins`.
@@ -113,6 +152,23 @@ fn is_video_file(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deduplicates_obs_auto_remux_pairs_preferring_mp4() {
+        let files = vec![
+            PathBuf::from("/rec/2026-12-20 18-00-00.mkv"),
+            PathBuf::from("/rec/2026-12-20 18-00-00.mp4"),
+            PathBuf::from("/rec/2026-12-20 19-00-00.mkv"),
+        ];
+        let deduped = dedupe_remux_pairs(files, None);
+        assert_eq!(
+            deduped,
+            vec![
+                PathBuf::from("/rec/2026-12-20 18-00-00.mp4"),
+                PathBuf::from("/rec/2026-12-20 19-00-00.mkv"),
+            ]
+        );
+    }
 
     #[test]
     fn plans_single_and_merged_tail_segments() {

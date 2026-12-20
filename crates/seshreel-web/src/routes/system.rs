@@ -7,16 +7,9 @@ use seshreel_core::{LogFilter, SystemDiagnosticsInfo};
 use seshreel_logging::{export_diagnostics_text, export_diagnostics_zip};
 
 pub async fn system_info(State(state): State<WebState>) -> Response {
-    let (ffmpeg_available, ffprobe_available) = tokio::task::spawn_blocking(|| {
-        let ok = |bin: &str| {
-            std::process::Command::new(bin)
-                .arg("-version")
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
-        };
-        (ok("ffmpeg"), ok("ffprobe"))
+    let data_dir_opt = state.logs_dir.parent().map(|p| p.to_path_buf());
+    let (ffmpeg_available, ffprobe_available) = tokio::task::spawn_blocking(move || {
+        seshreel_media::detect_media_tools_in(data_dir_opt.as_deref())
     })
     .await
     .unwrap_or((false, false));

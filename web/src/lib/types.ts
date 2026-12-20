@@ -289,6 +289,7 @@ export interface AppConfig {
     wizard_completed: boolean;
     minimize_to_tray: boolean;
     start_minimized: boolean;
+    launch_at_login?: boolean;
   };
 }
 

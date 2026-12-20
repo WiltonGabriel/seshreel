@@ -108,30 +108,63 @@ object YoutubeOAuth {
                 }
             }
 
-            val code = server.use { ss ->
-                ss.accept().use { socket ->
-                    val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-                    val firstLine = reader.readLine().orEmpty()
-                    val query = firstLine.substringAfter("?", "").substringBefore(" ")
-                    val params = parseQuery(query)
+            val code = kotlinx.coroutines.suspendCancellableCoroutine<String> { cont ->
+                cont.invokeOnCancellation { runCatching { server.close() } }
+                try {
+                    server.use { ss ->
+                        var resolved: String? = null
+                        while (resolved == null && cont.isActive) {
+                            ss.accept().use { socket ->
+                                val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+                                val firstLine = reader.readLine().orEmpty()
+                                // Drain headers so browser does not hit TCP RST.
+                                var headerLine = reader.readLine()
+                                while (!headerLine.isNullOrEmpty()) {
+                                    headerLine = reader.readLine()
+                                }
+                                if (firstLine.isBlank()) {
+                                    return@use
+                                }
+                                val pathAndQuery = firstLine.split(" ").getOrNull(1).orEmpty()
+                                if (pathAndQuery.startsWith("/favicon.ico") ||
+                                    (!pathAndQuery.startsWith("/callback") && !pathAndQuery.contains("code=") && !pathAndQuery.contains("error="))
+                                ) {
+                                    val noContent = "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+                                    socket.getOutputStream().write(noContent.toByteArray(Charsets.UTF_8))
+                                    socket.getOutputStream().flush()
+                                    return@use
+                                }
 
-                    val err = params["error"]
-                    val ok = err == null && params["state"] == state && !params["code"].isNullOrBlank()
-                    val html = if (ok) {
-                        "<html><body style='font-family:sans-serif;text-align:center;padding:48px;background:#0b0d14;color:#f8fafc;'>" +
-                            "<h2>Conta conectada!</h2><p>Pode voltar para o aplicativo SeshReel.</p></body></html>"
-                    } else {
-                        "<html><body style='font-family:sans-serif;text-align:center;padding:48px;background:#0b0d14;color:#f8fafc;'>" +
-                            "<h2>Autorização cancelada</h2><p>Volte ao SeshReel para tentar novamente.</p></body></html>"
-                    }
-                    val resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n$html"
-                    socket.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
-                    socket.getOutputStream().flush()
+                                val query = firstLine.substringAfter("?", "").substringBefore(" ")
+                                val params = parseQuery(query)
 
-                    if (!ok) {
-                        throw IllegalStateException("Autorização Google não concluída (${err ?: "cancelado"}). ")
+                                val err = params["error"]
+                                val ok = err == null && params["state"] == state && !params["code"].isNullOrBlank()
+                                val html = if (ok) {
+                                    "<html><body style='font-family:sans-serif;text-align:center;padding:48px;background:#0b0d14;color:#f8fafc;'>" +
+                                        "<h2>Conta conectada!</h2><p>Pode voltar para o aplicativo SeshReel.</p></body></html>"
+                                } else {
+                                    "<html><body style='font-family:sans-serif;text-align:center;padding:48px;background:#0b0d14;color:#f8fafc;'>" +
+                                        "<h2>Autorização cancelada</h2><p>Volte ao SeshReel para tentar novamente.</p></body></html>"
+                                }
+                                val resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n$html"
+                                socket.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                                socket.getOutputStream().flush()
+
+                                if (!ok) {
+                                    throw IllegalStateException("Autorização Google não concluída (${err ?: "cancelado"}). ")
+                                }
+                                resolved = params["code"]!!
+                            }
+                        }
+                        if (cont.isActive) {
+                            cont.resumeWith(Result.success(resolved ?: throw IllegalStateException("Autorização cancelada.")))
+                        }
                     }
-                    params["code"]!!
+                } catch (e: Exception) {
+                    if (cont.isActive) {
+                        cont.resumeWith(Result.failure(e))
+                    }
                 }
             }
 

@@ -51,21 +51,32 @@ object VideoEditor {
         val durMs = (durationSecs * 1000.0).toLong().coerceAtLeast(0L)
         val segments: List<Pair<Long, Long>> = when {
             preset == EditingPreset.AiDirected && aiPlan != null && aiPlan.keepSegments.isNotEmpty() -> {
-                aiPlan.keepSegments.mapNotNull { seg ->
+                val sorted = aiPlan.keepSegments.mapNotNull { seg ->
                     val s = (seg.startSecs * 1000.0).toLong().coerceIn(0L, durMs)
                     val e = (seg.endSecs * 1000.0).toLong().coerceIn(0L, durMs)
                     if (e - s >= 500L) s to e else null
+                }.sortedBy { it.first }
+                // Merge overlapping/adjacent segments so Media3 never repeats footage.
+                val merged = mutableListOf<Pair<Long, Long>>()
+                for (seg in sorted) {
+                    val last = merged.lastOrNull()
+                    if (last != null && seg.first <= last.second) {
+                        merged[merged.lastIndex] = last.first to maxOf(last.second, seg.second)
+                    } else {
+                        merged.add(seg)
+                    }
                 }
+                merged
             }
             durMs > 8_000L && trimEdgeSecs > 0f -> {
                 val trimMs = (trimEdgeSecs * 1000f).toLong().coerceIn(0L, 1_500L)
                 if (durMs - (trimMs * 2) >= 2_000L) listOf(trimMs to (durMs - trimMs))
-                else listOf(0L to durMs)
+                else emptyList()
             }
-            else -> listOf(0L to durMs)
+            else -> emptyList()
         }
 
-        if (segments.isEmpty()) {
+        if (segments.isEmpty() || (segments.size == 1 && segments[0].first == 0L && segments[0].second >= durMs)) {
             return EditOutcome(sourceFile, edited = false, note = "Nenhum corte aplicável")
         }
 
@@ -97,6 +108,9 @@ object VideoEditor {
             } else {
                 EditOutcome(sourceFile, edited = false, note = "Saída vazia; mantendo original")
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            outputFile.delete()
+            throw ce
         } catch (e: Exception) {
             outputFile.delete()
             EditOutcome(
@@ -132,11 +146,15 @@ object VideoEditor {
                 .build()
 
             val sequence = EditedMediaItemSequence.Builder(items).build()
-            val composition = Composition.Builder(sequence).build()
+            val composition = Composition.Builder(sequence)
+                .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
+                .build()
             transformer.start(composition, outputFile.absolutePath)
 
             cont.invokeOnCancellation {
-                runCatching { transformer.cancel() }
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    runCatching { transformer.cancel() }
+                }
             }
         }
     }
@@ -167,9 +185,11 @@ object VideoEditor {
         val resolver = context.contentResolver
         val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return@withContext null
         try {
-            resolver.openOutputStream(uri)?.use { out ->
+            val out = resolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Não foi possível abrir saída no MediaStore.")
+            out.use { stream ->
                 FileInputStream(sourceFile).use { input ->
-                    input.copyTo(out)
+                    input.copyTo(stream)
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

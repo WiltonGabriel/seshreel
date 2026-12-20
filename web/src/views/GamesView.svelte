@@ -28,9 +28,12 @@
   let { games, recording, appMode = 'obs', t, onRefresh }: Props = $props();
 
   let selectedId = $state<number | null>(null);
+  let loadedGameId = $state<number | null>(null);
   let addOpen = $state(false);
   let saving = $state(false);
+  let confirmDelete = $state(false);
   let notice = $state<string | null>(null);
+  let error = $state<string | null>(null);
   let lastMemory = $state<Episode | null>(null);
 
   let editName = $state('');
@@ -48,25 +51,44 @@
 
   const selected = $derived(games.find((g) => g.id === selectedId) ?? games[0] ?? null);
 
+  function loadFormFromGame(g: Game) {
+    loadedGameId = g.id;
+    selectedId = g.id;
+    confirmDelete = false;
+    error = null;
+    editName = g.name;
+    editKind = g.app_kind ?? 'game';
+    editExe = g.executables.join(', ');
+    editDest = g.destination_override ?? '';
+    editAutoPlaylist = g.auto_playlist ?? true;
+    editEp = g.next_episode_number;
+    editPrompt = g.custom_ai_prompt ?? '';
+    editPresetOv = g.editing_preset_override ?? '';
+    editThumbOv = g.thumbnail_style_override ?? '';
+    editPrivacyOv = g.youtube_privacy_override ?? '';
+  }
+
   $effect(() => {
-    if (selected) {
-      selectedId = selected.id;
-      editName = selected.name;
-      editKind = selected.app_kind ?? 'game';
-      editExe = selected.executables.join(', ');
-      editDest = selected.destination_override ?? '';
-      editAutoPlaylist = selected.auto_playlist ?? true;
-      editEp = selected.next_episode_number;
-      editPrompt = selected.custom_ai_prompt ?? '';
-      editPresetOv = selected.editing_preset_override ?? '';
-      editThumbOv = selected.thumbnail_style_override ?? '';
-      editPrivacyOv = selected.youtube_privacy_override ?? '';
-      void api.gameMemory(selected.id).then((ep) => {
-        lastMemory = ep;
-      }).catch(() => {
-        lastMemory = null;
-      });
+    if (!selected) {
+      loadedGameId = null;
+      lastMemory = null;
+      return;
     }
+    if (selected.id !== loadedGameId) {
+      loadFormFromGame(selected);
+    }
+    let cancelled = false;
+    void api
+      .gameMemory(selected.id)
+      .then((ep) => {
+        if (!cancelled) lastMemory = ep;
+      })
+      .catch(() => {
+        if (!cancelled) lastMemory = null;
+      });
+    return () => {
+      cancelled = true;
+    };
   });
 
   async function openFolder() {
@@ -79,28 +101,38 @@
   }
 
   async function toggleEnabled(game: Game, next: boolean) {
-    await api.updateGame(game.id, {
-      name: game.name,
-      app_kind: game.app_kind ?? 'game',
-      executables: game.executables,
-      match_cmdline: game.match_cmdline,
-      enabled: next,
-      destination_override: game.destination_override,
-      auto_playlist: game.auto_playlist ?? true,
-      next_episode_number: game.next_episode_number,
-      custom_ai_prompt: game.custom_ai_prompt,
-      local_folder_name: game.local_folder_name,
-      editing_preset_override: game.editing_preset_override ?? null,
-      thumbnail_style_override: game.thumbnail_style_override ?? null,
-      youtube_privacy_override: game.youtube_privacy_override ?? null
-    });
-    onRefresh();
+    error = null;
+    try {
+      await api.updateGame(game.id, {
+        name: game.name,
+        app_kind: game.app_kind ?? 'game',
+        executables: game.executables,
+        match_cmdline: game.match_cmdline,
+        enabled: next,
+        destination_override: game.destination_override,
+        auto_playlist: game.auto_playlist ?? true,
+        next_episode_number: game.next_episode_number,
+        custom_ai_prompt: game.custom_ai_prompt,
+        local_folder_name: game.local_folder_name,
+        editing_preset_override: game.editing_preset_override ?? null,
+        thumbnail_style_override: game.thumbnail_style_override ?? null,
+        youtube_privacy_override: game.youtube_privacy_override ?? null
+      });
+      onRefresh();
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Erro ao atualizar status.';
+    }
   }
 
   async function saveSelected() {
     if (!selected) return;
+    if (!editName.trim()) {
+      error = 'Informe o nome do jogo ou aplicativo.';
+      return;
+    }
     saving = true;
     notice = null;
+    error = null;
     try {
       await api.updateGame(selected.id, {
         name: editName.trim(),
@@ -123,6 +155,8 @@
       notice = t.common.saved;
       onRefresh();
       setTimeout(() => (notice = null), 1800);
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Erro ao salvar alterações.';
     } finally {
       saving = false;
     }
@@ -130,9 +164,21 @@
 
   async function deleteSelected() {
     if (!selected) return;
-    await api.deleteGame(selected.id);
-    selectedId = null;
-    onRefresh();
+    if (!confirmDelete) {
+      confirmDelete = true;
+      setTimeout(() => (confirmDelete = false), 4000);
+      return;
+    }
+    error = null;
+    try {
+      await api.deleteGame(selected.id);
+      selectedId = null;
+      loadedGameId = null;
+      confirmDelete = false;
+      onRefresh();
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Erro ao excluir.';
+    }
   }
 </script>
 
@@ -425,6 +471,11 @@
             </button>
 
             <div class="flex items-center gap-3">
+              {#if error}
+                <span class="sr-font-display text-xs font-semibold" style="color: var(--sr-error)">
+                  {error}
+                </span>
+              {/if}
               {#if notice}
                 <span class="sr-font-display text-xs font-semibold" style="color: var(--sr-success)">
                   {notice}

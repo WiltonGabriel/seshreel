@@ -127,10 +127,14 @@ impl YoutubeClient {
             }
         }
 
+        let safe_privacy = match privacy {
+            YoutubePrivacy::Unlisted => YoutubePrivacy::Unlisted,
+            _ => YoutubePrivacy::Private,
+        };
         let create_url = format!("{YT_API_BASE}/playlists?part=snippet,status");
         let body = json!({
             "snippet": { "title": title.trim() },
-            "status": { "privacyStatus": privacy.as_str() }
+            "status": { "privacyStatus": safe_privacy.as_str() }
         });
         let res = self
             .http
@@ -332,13 +336,21 @@ impl YoutubeClient {
         let mut offset: u64 = 0;
 
         loop {
-            let n = file.read(&mut buf).await.map_err(|e| {
-                AppError::storage(
-                    "yt_video_read_err",
-                    format!("Erro ao ler vídeo durante upload: {e}"),
-                    "Verifique a integridade do arquivo.",
-                )
-            })?;
+            // Fill up to CHUNK_SIZE bytes (multiple of 256 KiB as required by YouTube resumable uploads).
+            let mut n = 0usize;
+            while n < CHUNK_SIZE {
+                let got = file.read(&mut buf[n..]).await.map_err(|e| {
+                    AppError::storage(
+                        "yt_video_read_err",
+                        format!("Erro ao ler vídeo durante upload: {e}"),
+                        "Verifique a integridade do arquivo.",
+                    )
+                })?;
+                if got == 0 {
+                    break;
+                }
+                n += got;
+            }
             if n == 0 {
                 break;
             }
@@ -397,7 +409,8 @@ impl YoutubeClient {
             }
 
             if bandwidth_limit_mbps > 0 {
-                let target_bytes_per_sec = (bandwidth_limit_mbps as f64) * 1024.0 * 1024.0;
+                // Convert megabits/sec (Mbps) to bytes/sec.
+                let target_bytes_per_sec = ((bandwidth_limit_mbps as f64) * 1_000_000.0) / 8.0;
                 let expected = Duration::from_secs_f64(n as f64 / target_bytes_per_sec.max(1.0));
                 let elapsed = chunk_start.elapsed();
                 if expected > elapsed {

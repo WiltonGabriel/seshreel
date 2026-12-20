@@ -1,0 +1,240 @@
+use super::{MAX_AI_AUDIO_BYTES, pending_video_path};
+use seshreel_ai::generate_edit_plan;
+use seshreel_core::{
+    AiEditPlanRequest, AppConfig, AppError, AppMode, EditingPreset, Episode,
+    EpisodeProcessingOverrides, EpisodeState, Game, UploadProcessingMode,
+};
+use seshreel_db::Database;
+use seshreel_media::{
+    ExtractedFrame, VideoProbe, apply_video_editing, detect_is_short, detect_silences,
+    extract_ai_audio, extract_frames, probe_video,
+};
+use seshreel_watcher::check_smart_pause;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+pub(crate) struct PreparedMedia {
+    pub working_video: PathBuf,
+    pub probe: VideoProbe,
+    pub is_short: bool,
+    pub frames: Vec<ExtractedFrame>,
+    pub audio_path: Option<PathBuf>,
+    pub tmp_dir: PathBuf,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn prepare_episode_media(
+    db: &Database,
+    cfg: &AppConfig,
+    data_dir: &Path,
+    episode_id: &str,
+    ep: &Episode,
+    game: &Game,
+    source_path: &Path,
+    overrides: &EpisodeProcessingOverrides,
+    api_key: Option<String>,
+    use_ai: bool,
+) -> Result<PreparedMedia, AppError> {
+    // Smart pause before heavy FFmpeg/AI work (skip game pause in Creator-only mode).
+    if cfg.mode != AppMode::Creator
+        && (cfg.rules.smart_pause_on_game || cfg.rules.smart_pause_cpu_threshold > 0)
+    {
+        loop {
+            let games = db.games().list().unwrap_or_default();
+            let recording_active = db
+                .sessions()
+                .find_recording_sessions()
+                .map(|s| !s.is_empty())
+                .unwrap_or(false);
+            let rules_c = cfg.rules.clone();
+            let status = tokio::task::spawn_blocking(move || {
+                check_smart_pause(&rules_c, &games, recording_active)
+            })
+            .await
+            .unwrap_or_default();
+            if !status.paused {
+                break;
+            }
+            let _ = db
+                .episodes()
+                .update_state(episode_id, EpisodeState::Processing, Some("paused_smart"));
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    }
+
+    let _ = db
+        .episodes()
+        .update_state(episode_id, EpisodeState::Processing, Some("probing"));
+
+    let mut probe = probe_video(source_path).await?;
+
+    let is_short = if ep.is_short {
+        true
+    } else if cfg.editing.auto_detect_shorts {
+        let detected = detect_is_short(
+            &probe,
+            cfg.editing.short_max_duration_secs,
+            cfg.editing.short_require_vertical,
+        );
+        if detected != ep.is_short {
+            let _ = db.episodes().update_short_flag(episode_id, detected);
+        }
+        detected
+    } else {
+        false
+    };
+
+    let tmp_dir = data_dir.join("tmp").join(episode_id);
+    let _ = std::fs::create_dir_all(&tmp_dir);
+
+    let effective_edit_preset = if overrides.upload_mode == UploadProcessingMode::Ready {
+        EditingPreset::None
+    } else if is_short {
+        cfg.editing
+            .short_editing_preset
+            .unwrap_or_else(|| game.editing_preset_override.unwrap_or(cfg.editing.preset))
+    } else {
+        game.editing_preset_override.unwrap_or(cfg.editing.preset)
+    };
+
+    let mut working_video = source_path.to_path_buf();
+    let mut edited_audio_hint: Option<PathBuf> = None;
+
+    if effective_edit_preset != EditingPreset::None {
+        let _ = db
+            .episodes()
+            .update_state(episode_id, EpisodeState::Processing, Some("editing"));
+
+        // Extract pre-edit audio only if AI-directed editing needs it.
+        let edit_plan_audio = if use_ai && effective_edit_preset == EditingPreset::AiDirected {
+            let out_mp3 = tmp_dir.join("audio_pre_edit.mp3");
+            extract_ai_audio(source_path, &out_mp3, probe.duration_secs, MAX_AI_AUDIO_BYTES)
+                .await
+                .ok()
+        } else {
+            None
+        };
+
+        let ai_plan = if use_ai && effective_edit_preset == EditingPreset::AiDirected {
+            let silences = detect_silences(
+                source_path,
+                cfg.editing.silence_noise_db,
+                cfg.editing.min_silence_secs,
+            )
+            .await;
+            let plan_req = AiEditPlanRequest {
+                system_prompt: cfg.editing.edit_system_prompt.clone(),
+                duration_secs: probe.duration_secs,
+                silences,
+                user_context: ep.user_context.clone(),
+                is_short,
+                audio_path: edit_plan_audio.clone(),
+                frame_paths: vec![],
+            };
+            match generate_edit_plan(&cfg.ai, api_key, plan_req).await {
+                Ok(plan) => {
+                    if let Ok(json_str) = serde_json::to_string(&plan) {
+                        let _ = db.episodes().save_edit_plan(episode_id, &json_str);
+                    }
+                    Some(plan)
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        module = "ai",
+                        episode_id = %episode_id,
+                        "Plano de edição IA falhou ({}); usando modo Polida local.",
+                        e.root_cause
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        let edited_out = pending_video_path(data_dir, episode_id);
+        match apply_video_editing(
+            source_path,
+            &edited_out,
+            &probe,
+            &cfg.editing,
+            effective_edit_preset,
+            ai_plan.as_ref(),
+            is_short,
+        )
+        .await
+        {
+            Ok(outcome) if outcome.edited => {
+                working_video = outcome.output_path;
+                if let Ok(p) = probe_video(&working_video).await {
+                    probe = p;
+                }
+                tracing::info!(
+                    module = "ffmpeg",
+                    episode_id = %episode_id,
+                    "Edição aplicada ({} trecho(s) mantido(s)).",
+                    outcome.segments_kept
+                );
+            }
+            Ok(_) => {
+                edited_audio_hint = edit_plan_audio;
+            }
+            Err(e) => {
+                edited_audio_hint = edit_plan_audio;
+                tracing::warn!(
+                    module = "ffmpeg",
+                    episode_id = %episode_id,
+                    "Edição automática falhou ({}); prosseguindo com vídeo original.",
+                    e.root_cause
+                );
+            }
+        }
+    }
+
+    // Extract metadata audio from `working_video` (post-edit) so chapter timestamps match frames!
+    let audio_path = if use_ai && cfg.ai.analyze_audio {
+        if let Some(reuse) = edited_audio_hint {
+            Some(reuse)
+        } else {
+            let out_mp3 = tmp_dir.join("audio.mp3");
+            match extract_ai_audio(&working_video, &out_mp3, probe.duration_secs, MAX_AI_AUDIO_BYTES)
+                .await
+            {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    tracing::warn!(
+                        module = "ffmpeg",
+                        episode_id = %episode_id,
+                        "Extração de áudio opcional ignorada: {}",
+                        e.root_cause
+                    );
+                    None
+                }
+            }
+        }
+    } else {
+        None
+    };
+
+    let _ = db
+        .episodes()
+        .update_state(episode_id, EpisodeState::Processing, Some("extracting_frames"));
+
+    let frames_dir = tmp_dir.join("frames");
+    let frames = extract_frames(
+        &working_video,
+        probe.duration_secs,
+        &frames_dir,
+        cfg.ai.frame_count.clamp(1, 30),
+    )
+    .await?;
+
+    Ok(PreparedMedia {
+        working_video,
+        probe,
+        is_short,
+        frames,
+        audio_path,
+        tmp_dir,
+    })
+}

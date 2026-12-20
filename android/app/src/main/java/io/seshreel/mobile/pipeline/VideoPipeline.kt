@@ -37,6 +37,8 @@ class VideoPipeline(
     val youtube: YoutubeUploader = YoutubeUploader()
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pipelineMutex = kotlinx.coroutines.sync.Mutex()
+    private val inFlightIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     private val importsDir = File(context.filesDir, "imports").apply { mkdirs() }
     private val workDir = File(context.filesDir, "work").apply { mkdirs() }
@@ -44,16 +46,21 @@ class VideoPipeline(
     fun enqueueVideos(uris: List<Uri>, options: UploadOptions) {
         for (uri in uris) {
             scope.launch {
-                runCatching { importAndProcess(uri, options) }
-                    .onFailure { err ->
-                        repos.log(
-                            LogLevel.Error,
-                            "upload",
-                            "Falha ao importar vídeo: ${err.message}",
-                            "import_failed",
-                            "Tente escolher o vídeo novamente na galeria."
-                        )
-                    }
+                pipelineMutex.lock()
+                try {
+                    runCatching { importAndProcess(uri, options) }
+                        .onFailure { err ->
+                            repos.log(
+                                LogLevel.Error,
+                                "upload",
+                                "Falha ao importar vídeo: ${err.message}",
+                                "import_failed",
+                                "Tente escolher o vídeo novamente na galeria."
+                            )
+                        }
+                } finally {
+                    pipelineMutex.unlock()
+                }
             }
         }
     }
@@ -116,26 +123,54 @@ class VideoPipeline(
     }
 
     fun retryEpisode(episodeId: String, useAi: Boolean = true) {
+        if (!inFlightIds.add(episodeId)) return
         scope.launch {
-            processEpisode(
-                episodeId = episodeId,
-                useAiOverride = useAi,
-                skipThumbnail = false,
-                customThumbFile = null,
-                reviewOverride = null
-            )
+            try {
+                pipelineMutex.lock()
+                try {
+                    runCatching {
+                        processEpisode(
+                            episodeId = episodeId,
+                            useAiOverride = useAi,
+                            skipThumbnail = false,
+                            customThumbFile = null,
+                            reviewOverride = null
+                        )
+                    }.onFailure { err ->
+                        repos.getEpisode(episodeId)?.let { ep ->
+                            failEpisode(ep, err.message ?: "Erro ao reprocessar.", "Tente novamente.")
+                        }
+                    }
+                } finally {
+                    pipelineMutex.unlock()
+                }
+            } finally {
+                inFlightIds.remove(episodeId)
+            }
         }
     }
 
     fun approveEpisode(episodeId: String, editedTitle: String, editedDescription: String) {
+        if (!inFlightIds.add(episodeId)) return
         scope.launch {
-            val ep = repos.getEpisode(episodeId) ?: return@launch
-            val updated = ep.copy(
-                title = editedTitle.trim().ifEmpty { ep.title },
-                description = editedDescription.trim()
-            )
-            repos.upsertEpisode(updated)
-            publishEpisode(updated)
+            try {
+                pipelineMutex.lock()
+                try {
+                    val ep = repos.getEpisode(episodeId) ?: return@launch
+                    val updated = ep.copy(
+                        title = editedTitle.trim().ifEmpty { ep.title },
+                        description = editedDescription.trim()
+                    )
+                    repos.upsertEpisode(updated)
+                    runCatching { publishEpisode(updated) }.onFailure { err ->
+                        failEpisode(updated, err.message ?: "Erro ao publicar.", "Tente novamente.")
+                    }
+                } finally {
+                    pipelineMutex.unlock()
+                }
+            } finally {
+                inFlightIds.remove(episodeId)
+            }
         }
     }
 
@@ -456,6 +491,7 @@ class VideoPipeline(
                 ep.privacy
             ).getOrNull()?.also { pid ->
                 repos.setProjectPlaylistId(project.id, pid)
+                repos.recordQuota(ep.id, "playlists.insert", 50)
             }
             if (!playlistId.isNullOrBlank()) {
                 youtube.addToPlaylist(tokens.accessToken, playlistId, videoId)
@@ -485,8 +521,20 @@ class VideoPipeline(
 
     fun cleanupTemporaryFiles(): Long {
         val before = calculateCacheBytes()
-        importsDir.listFiles()?.forEach { it.deleteRecursively() }
+        // Never delete source/working files for episodes that are still active, queued, awaiting review, or failed.
+        val protectedIds = repos.episodes.value
+            .filter { it.state != EpisodeState.Done }
+            .map { it.id }
+            .toSet()
+
+        importsDir.listFiles()?.forEach { file ->
+            val epId = file.nameWithoutExtension
+            if (epId !in protectedIds) {
+                file.deleteRecursively()
+            }
+        }
         workDir.listFiles()?.forEach { epDir ->
+            if (epDir.name in protectedIds) return@forEach
             // Keep thumbnails so history previews still show nicely.
             epDir.listFiles()?.forEach { f ->
                 if (f.name != "thumbnail.jpg") f.deleteRecursively()

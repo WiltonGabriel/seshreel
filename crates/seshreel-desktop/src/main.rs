@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod commands;
 mod tray;
 
@@ -20,6 +21,11 @@ use tokio::sync::mpsc;
 
 #[tokio::main]
 async fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let launch_minimized_arg = args
+        .iter()
+        .any(|a| a == "--minimized" || a == "--background");
+
     let paths = match AppPaths::resolve() {
         Ok(p) => p,
         Err(e) => {
@@ -49,20 +55,24 @@ async fn main() {
     let listener = match tokio::net::TcpListener::bind(addr).await {
         Ok(l) => l,
         Err(_) => {
-            use tokio::io::{AsyncReadExt, AsyncWriteExt};
-            if let Ok(Ok(mut stream)) = tokio::time::timeout(
-                Duration::from_millis(1500),
-                tokio::net::TcpStream::connect(addr),
-            )
-            .await
-            {
-                let req = format!(
-                    "POST /api/system/focus HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                );
-                let _ = stream.write_all(req.as_bytes()).await;
-                let _ = stream.flush().await;
-                let mut buf = [0u8; 256];
-                let _ = tokio::time::timeout(Duration::from_millis(500), stream.read(&mut buf)).await;
+            // If launched with `--minimized` / `--background`, silently exit without stealing focus.
+            if !launch_minimized_arg {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                if let Ok(Ok(mut stream)) = tokio::time::timeout(
+                    Duration::from_millis(1500),
+                    tokio::net::TcpStream::connect(addr),
+                )
+                .await
+                {
+                    let req = format!(
+                        "POST /api/system/focus HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(req.as_bytes()).await;
+                    let _ = stream.flush().await;
+                    let mut buf = [0u8; 256];
+                    let _ = tokio::time::timeout(Duration::from_millis(500), stream.read(&mut buf))
+                        .await;
+                }
             }
             return;
         }
@@ -70,6 +80,8 @@ async fn main() {
     let (focus_tx, mut focus_rx) = mpsc::unbounded_channel::<()>();
 
     let log_handle = init_logging(&paths.logs_dir, db.clone());
+    autostart::sync_autostart(cfg.ui.launch_at_login);
+
     let secrets = Arc::new(CompositeSecretStore::new(paths.secrets_fallback_path.clone()));
 
     let coordinator = Arc::new(SessionCoordinator::new(
@@ -151,7 +163,9 @@ async fn main() {
         logs_dir: paths.logs_dir,
     };
 
-    let start_minimized = cfg.ui.start_minimized;
+    let start_minimized = launch_minimized_arg || cfg.ui.start_minimized;
+    let tray_ok = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let tray_ok_setup = tray_ok.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -196,20 +210,34 @@ async fn main() {
             commands::save_diagnostics_to_path,
         ])
         .setup(move |app| {
-            let _ = tray::setup_tray(app.handle());
+            let available = tray::setup_tray(app.handle()).is_ok();
+            tray_ok_setup.store(available, std::sync::atomic::Ordering::Relaxed);
+            if !available {
+                tracing::warn!(
+                    module = "system",
+                    "Ícone da bandeja indisponível neste ambiente gráfico; fechar a janela encerrará o app."
+                );
+            }
 
             if start_minimized
+                && available
                 && let Some(win) = app.get_webview_window("main")
             {
                 let _ = win.hide();
             }
 
-            // Forward real-time structured logs into the native Tauri window.
+            // Forward real-time structured logs into the native Tauri window (surviving broadcast lag).
             let handle = app.handle().clone();
             let mut rx = log_handle.subscribe();
             tokio::spawn(async move {
-                while let Ok(event) = rx.recv().await {
-                    let _ = handle.emit("seshreel://log", &event);
+                loop {
+                    match rx.recv().await {
+                        Ok(event) => {
+                            let _ = handle.emit("seshreel://log", &event);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
                 }
             });
 
@@ -239,7 +267,8 @@ async fn main() {
                     .load_config()
                     .map(|c| c.ui.minimize_to_tray)
                     .unwrap_or(true);
-                if minimize {
+                let has_tray = tray_ok.load(std::sync::atomic::Ordering::Relaxed);
+                if minimize && has_tray {
                     api.prevent_close();
                     let _ = window.hide();
                 }

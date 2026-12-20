@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { AlertTriangle, X } from 'lucide-svelte';
   import { api, subscribeLogs } from './lib/api';
   import {
     cloneConfig,
@@ -42,6 +43,8 @@
   let theme = $state<ThemePreference>(loadInitialTheme());
   let langPref = $state<LanguagePreference>(loadInitialLanguage());
   let wizardChecked = $state(false);
+  let actionError = $state<string | null>(null);
+  let configRevision = $state(0);
 
   const resolvedLang = $derived(resolveLanguage(langPref));
   const t = $derived(DICT[resolvedLang]);
@@ -96,6 +99,8 @@
   $effect(() => {
     if (activeTab === 'logs') {
       markErrorsSeen();
+    } else if (activeTab === 'historico' || activeTab === 'cota') {
+      void refreshHistoryAndQuota();
     }
   });
 
@@ -107,19 +112,20 @@
   function setLanguage(next: LanguagePreference) {
     langPref = next;
     saveLanguagePreference(next);
-    if (isDefaultSystemPrompt(config.ai.system_prompt)) {
-      config = {
-        ...config,
-        ai: {
-          ...config.ai,
-          system_prompt: defaultSystemPromptFor(resolveLanguage(next))
-        },
-        ui: {
-          ...config.ui,
-          language: next
-        }
-      };
-    }
+    // Do NOT bump configRevision here so SettingsView keeps unsaved draft fields intact.
+    config = {
+      ...config,
+      ai: isDefaultSystemPrompt(config.ai.system_prompt)
+        ? { ...config.ai, system_prompt: defaultSystemPromptFor(resolveLanguage(next)) }
+        : config.ai,
+      ui: { ...config.ui, language: next }
+    };
+  }
+
+  async function refreshHistoryAndQuota() {
+    const [hist, qta] = await Promise.allSettled([api.history(), api.quota()]);
+    if (hist.status === 'fulfilled') historyItems = hist.value;
+    if (qta.status === 'fulfilled') quota = qta.value;
   }
 
   async function refreshAll() {
@@ -169,12 +175,24 @@
       }
       config = loaded;
       secretsConfigured = cfg.value.secrets_configured;
+      configRevision += 1;
+    }
+  }
+
+  async function runAction(fn: () => Promise<void>) {
+    actionError = null;
+    try {
+      await fn();
+    } catch (e) {
+      actionError = e instanceof Error ? e.message : 'Erro ao executar ação.';
     }
   }
 
   async function stopRecording() {
-    await api.stopRecording();
-    await refreshAll();
+    await runAction(async () => {
+      await api.stopRecording();
+      await refreshAll();
+    });
   }
 
   async function skipWizard() {
@@ -183,6 +201,7 @@
     try {
       await api.saveSettings(next);
       config = next;
+      configRevision += 1;
     } catch {
       // ignore save errors on skip
     }
@@ -194,17 +213,27 @@
     activeTab = 'ajustes';
   }
 
+  let liveFallbackSeq = 1;
+
   onMount(() => {
     applyTheme(theme);
     void refreshAll();
 
     const unsubscribeLogs = subscribeLogs((event) => {
-      logs = [event, ...logs].slice(0, 300);
+      const normalized: LogEvent =
+        event.id && event.id > 0
+          ? event
+          : { ...event, id: Date.now() * 100 + (liveFallbackSeq++ % 100) };
+      if (logs.some((l) => l.id === normalized.id && l.timestamp === normalized.timestamp)) {
+        return;
+      }
+      logs = [normalized, ...logs].slice(0, 300);
     });
 
     const interval = setInterval(() => {
       void (async () => {
         try {
+          const prevQueueLen = queueItems.length;
           const [h, q] = await Promise.all([api.health(), api.queue()]);
           obsConnected = h.obs_connected;
           disk = h.disk;
@@ -212,6 +241,9 @@
           recording = q.recording;
           queueItems = q.items;
           smartPause = q.smart_pause ?? null;
+          if (q.items.length < prevQueueLen) {
+            void refreshHistoryAndQuota();
+          }
         } catch {
           // ignore transient poll failures
         }
@@ -233,6 +265,7 @@
         {secretsConfigured}
         onComplete={(next) => {
           config = next;
+          configRevision += 1;
           activeTab = 'fila';
           void refreshAll();
         }}
@@ -241,6 +274,26 @@
     </main>
   {:else}
     <main class="mx-auto w-full max-w-6xl flex-1 px-6 pt-8 pb-28">
+      {#if actionError}
+        <div
+          class="mb-4 flex items-center justify-between gap-3 rounded-2xl px-4 py-3 text-xs"
+          style="background: var(--sr-error-soft); border: 1px solid var(--sr-error); color: var(--sr-error)"
+        >
+          <span class="flex items-center gap-2 font-medium">
+            <AlertTriangle size={14} />
+            {actionError}
+          </span>
+          <button
+            type="button"
+            onclick={() => (actionError = null)}
+            class="cursor-pointer opacity-80 hover:opacity-100"
+            aria-label="Fechar erro"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      {/if}
+
       {#if activeTab === 'fila'}
         <QueueView
           {recording}
@@ -251,18 +304,21 @@
           {smartPause}
           {t}
           onStop={stopRecording}
-          onRetry={async (id) => {
-            await api.retryEpisode(id);
-            await refreshAll();
-          }}
-          onPublishWithoutAi={async (id) => {
-            await api.publishWithoutAi(id);
-            await refreshAll();
-          }}
-          onApprove={async (id, title, description) => {
-            await api.approveEpisode(id, title, description);
-            await refreshAll();
-          }}
+          onRetry={(id) =>
+            runAction(async () => {
+              await api.retryEpisode(id);
+              await refreshAll();
+            })}
+          onPublishWithoutAi={(id) =>
+            runAction(async () => {
+              await api.publishWithoutAi(id);
+              await refreshAll();
+            })}
+          onApprove={(id, title, description) =>
+            runAction(async () => {
+              await api.approveEpisode(id, title, description);
+              await refreshAll();
+            })}
           onOpenGames={() => (activeTab = 'jogos')}
           onImported={() => void refreshAll()}
         />
@@ -291,6 +347,7 @@
       {:else if activeTab === 'ajustes'}
         <SettingsView
           {config}
+          {configRevision}
           {secretsConfigured}
           {theme}
           {langPref}
@@ -302,6 +359,7 @@
           onSaved={(next, keys) => {
             config = next;
             secretsConfigured = keys;
+            configRevision += 1;
             void refreshAll();
           }}
           onOpenWizard={() => (activeTab = 'wizard')}

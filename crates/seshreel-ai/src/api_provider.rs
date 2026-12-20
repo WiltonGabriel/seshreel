@@ -68,7 +68,7 @@ impl ApiAiProvider {
 
         let mut parts = vec![json!({ "text": user_prompt })];
         for path in frames {
-            if let Ok(bytes) = std::fs::read(path) {
+            if let Ok(bytes) = tokio::fs::read(path).await {
                 parts.push(json!({
                     "inlineData": {
                         "mimeType": "image/webp",
@@ -78,7 +78,7 @@ impl ApiAiProvider {
             }
         }
         if let Some(audio) = audio_path
-            && let Ok(bytes) = std::fs::read(audio)
+            && let Ok(bytes) = tokio::fs::read(audio).await
         {
             parts.push(json!({
                 "inlineData": {
@@ -135,8 +135,15 @@ impl ApiAiProvider {
             )
         })?;
 
-        json["candidates"][0]["content"]["parts"][0]["text"]
-            .as_str()
+        json["candidates"][0]["content"]["parts"]
+            .as_array()
+            .and_then(|parts| {
+                parts
+                    .iter()
+                    .find(|p| p.get("thought").and_then(|v| v.as_bool()) != Some(true) && p.get("text").is_some())
+                    .or_else(|| parts.iter().find(|p| p.get("text").is_some()))
+            })
+            .and_then(|p| p["text"].as_str())
             .map(ToString::to_string)
             .ok_or_else(|| {
                 AppError::new(
@@ -157,7 +164,7 @@ impl ApiAiProvider {
         let url = format!("{}/chat/completions", self.base_url);
         let mut content = vec![json!({ "type": "text", "text": user_prompt })];
         for path in frames {
-            if let Ok(bytes) = std::fs::read(path) {
+            if let Ok(bytes) = tokio::fs::read(path).await {
                 let data_url = format!("data:image/webp;base64,{}", BASE64.encode(bytes));
                 content.push(json!({
                     "type": "image_url",

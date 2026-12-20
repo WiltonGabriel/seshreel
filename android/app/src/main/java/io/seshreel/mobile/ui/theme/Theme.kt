@@ -85,20 +85,23 @@ fun SeshReelTheme(
     val scheme = if (useDark) DarkPalette else LightPalette
     val view = LocalView.current
     if (!view.isInEditMode) {
-        SideEffect {
-            val activity = view.context as? ComponentActivity ?: return@SideEffect
-            val barStyle = if (useDark) {
-                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-            } else {
-                SystemBarStyle.light(
-                    android.graphics.Color.TRANSPARENT,
-                    android.graphics.Color.TRANSPARENT
-                )
+        androidx.compose.runtime.DisposableEffect(useDark) {
+            val activity = view.context as? ComponentActivity
+            if (activity != null) {
+                val barStyle = if (useDark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                }
+                activity.enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+                val controller = WindowInsetsControllerCompat(activity.window, view)
+                controller.isAppearanceLightStatusBars = !useDark
+                controller.isAppearanceLightNavigationBars = !useDark
             }
-            activity.enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
-            val controller = WindowInsetsControllerCompat(activity.window, view)
-            controller.isAppearanceLightStatusBars = !useDark
-            controller.isAppearanceLightNavigationBars = !useDark
+            onDispose {}
         }
     }
     MaterialTheme(

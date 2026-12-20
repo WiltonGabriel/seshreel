@@ -258,6 +258,16 @@
         <span class="text-xs font-medium flex-1 truncate">
           Marca d'água no vídeo (PNG): <span class="sr-font-mono opacity-75">{draft.editing.watermark_path || 'Nenhuma'}</span>
         </span>
+        {#if draft.editing.watermark_path}
+          <button
+            type="button"
+            onclick={() => (draft.editing.watermark_path = null)}
+            class="sr-spring cursor-pointer rounded-full px-3 py-1.5 text-xs font-semibold"
+            style="background: var(--sr-error-soft); color: var(--sr-error)"
+          >
+            Limpar
+          </button>
+        {/if}
         <button
           type="button"
           onclick={() => pickAsset('watermark_path', ['png'])}
@@ -393,6 +403,16 @@
           <span class="text-xs flex-1 truncate">
             Logo na capa (PNG): <span class="sr-font-mono opacity-75">{draft.thumbnail.logo_path || 'Nenhum'}</span>
           </span>
+          {#if draft.thumbnail.logo_path}
+            <button
+              type="button"
+              onclick={() => (draft.thumbnail.logo_path = null)}
+              class="sr-spring cursor-pointer rounded-full px-3 py-1 text-[11px] font-semibold"
+              style="background: var(--sr-error-soft); color: var(--sr-error)"
+            >
+              Limpar
+            </button>
+          {/if}
           <button
             type="button"
             onclick={() => pickAsset('logo_path', ['png'])}

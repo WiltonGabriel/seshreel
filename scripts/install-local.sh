@@ -3,9 +3,13 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKIP_BUILD=0
-if [[ "${1:-}" == "--skip-build" ]]; then
-  SKIP_BUILD=1
-fi
+NO_LAUNCH=0
+for arg in "$@"; do
+  case "$arg" in
+    --skip-build) SKIP_BUILD=1 ;;
+    --no-launch) NO_LAUNCH=1 ;;
+  esac
+done
 
 cd "$ROOT_DIR"
 
@@ -24,8 +28,9 @@ fi
 BIN_DIR="$HOME/.local/bin"
 APP_DIR="$HOME/.local/share/applications"
 ICON_DIR="$HOME/.local/share/icons/hicolor/128x128/apps"
+AUTOSTART_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
 
-mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
+mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_DIR" "$AUTOSTART_DIR"
 
 # Gracefully stop any running instances so binary replacement succeeds cleanly.
 # Linux truncates /proc/<pid>/comm to 15 chars (`seshreel-deskto`), so match both cmdline and truncated comm.
@@ -53,7 +58,7 @@ cat > "$APP_DIR/seshreel.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=SeshReel
-Comment=Gravação automática de gameplays via OBS com IA local
+Comment=Gravação automática via OBS e Central de Upload
 Exec=$BIN_DIR/seshreel-desktop
 Icon=seshreel
 Terminal=false
@@ -61,11 +66,31 @@ Categories=AudioVideo;Video;Recorder;
 StartupNotify=true
 EOF
 
+cat > "$AUTOSTART_DIR/seshreel.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=SeshReel
+Comment=Gravação automática via OBS e Central de Upload
+Exec="$BIN_DIR/seshreel-desktop" --minimized
+Icon=seshreel
+Terminal=false
+Categories=AudioVideo;Video;Recorder;
+StartupNotify=false
+X-GNOME-Autostart-enabled=true
+EOF
+
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$APP_DIR" 2>/dev/null || true
+fi
+
+if [[ "$NO_LAUNCH" -eq 0 && ( -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" ) ]]; then
+  nohup "$BIN_DIR/seshreel-desktop" --minimized >/dev/null 2>&1 &
+  disown || true
+  echo "[seshreel] Relaunched in background (--minimized)."
 fi
 
 echo "[seshreel] Installed:"
 echo "  - $BIN_DIR/seshreel"
 echo "  - $BIN_DIR/seshreel-desktop"
 echo "  - $APP_DIR/seshreel.desktop"
+echo "  - $AUTOSTART_DIR/seshreel.desktop"

@@ -1,4 +1,4 @@
-use crate::matcher::process_matches_game;
+use crate::matcher::{basename_any_os, process_matches_game_args};
 use seshreel_core::{Game, RunningProcessCandidate};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -12,6 +12,13 @@ pub enum WatcherEvent {
     GameStopped { game_id: i64, game_name: String },
 }
 
+fn process_refresh_kind() -> ProcessRefreshKind {
+    // Always refresh cmd/exe so Proton/Wine `execve` and rewritten cmdlines are never stale.
+    ProcessRefreshKind::nothing()
+        .with_exe(UpdateKind::Always)
+        .with_cmd(UpdateKind::Always)
+}
+
 /// Passive, non-invasive process monitor using `sysinfo` (zero injection or hooking).
 pub fn spawn_process_watcher(
     load_games: impl Fn() -> Vec<Game> + Send + Sync + 'static,
@@ -20,13 +27,8 @@ pub fn spawn_process_watcher(
     tx: mpsc::Sender<WatcherEvent>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut sys = System::new_with_specifics(
-            RefreshKind::nothing().with_processes(
-                ProcessRefreshKind::nothing()
-                    .with_exe(UpdateKind::OnlyIfNotSet)
-                    .with_cmd(UpdateKind::OnlyIfNotSet),
-            ),
-        );
+        let mut sys =
+            System::new_with_specifics(RefreshKind::nothing().with_processes(process_refresh_kind()));
         let mut active: HashMap<i64, String> = HashMap::new();
         let mut missing_since: HashMap<i64, Instant> = HashMap::new();
         let mut ticker = tokio::time::interval(poll_interval);
@@ -34,40 +36,50 @@ pub fn spawn_process_watcher(
         loop {
             ticker.tick().await;
             let games = load_games();
+
+            // Even when games is empty, emit GameStopped for any previously active (deleted/disabled) game.
             if games.is_empty() {
+                let stale_ids: Vec<(i64, String)> = active.drain().collect();
+                missing_since.clear();
+                for (game_id, game_name) in stale_ids {
+                    let _ = tx.send(WatcherEvent::GameStopped { game_id, game_name }).await;
+                }
                 continue;
             }
 
             sys.refresh_processes_specifics(
                 sysinfo::ProcessesToUpdate::All,
                 true,
-                ProcessRefreshKind::nothing()
-                    .with_exe(UpdateKind::OnlyIfNotSet)
-                    .with_cmd(UpdateKind::OnlyIfNotSet),
+                process_refresh_kind(),
             );
 
             let mut matched_now: HashSet<i64> = HashSet::new();
             for proc_info in sys.processes().values() {
                 let proc_name = proc_info.name().to_string_lossy();
                 let exe_path = proc_info.exe().map(|p| p.to_string_lossy().to_string());
-                let cmdline = proc_info
+                let cmd_owned: Vec<String> = proc_info
                     .cmd()
                     .iter()
-                    .map(|s| s.to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                    .map(|s| s.to_string_lossy().to_string())
+                    .collect();
+                let cmd_refs: Vec<&str> = cmd_owned.iter().map(|s| s.as_str()).collect();
 
                 for game in &games {
                     if !game.enabled || matched_now.contains(&game.id) {
                         continue;
                     }
-                    if process_matches_game(game, &proc_name, exe_path.as_deref(), &cmdline) {
+                    if process_matches_game_args(game, &proc_name, exe_path.as_deref(), &cmd_refs) {
                         matched_now.insert(game.id);
                     }
                 }
             }
 
+            let enabled_ids: HashSet<i64> = games.iter().filter(|g| g.enabled).map(|g| g.id).collect();
+
             for game in &games {
+                if !game.enabled {
+                    continue;
+                }
                 if matched_now.contains(&game.id) {
                     missing_since.remove(&game.id);
                     if !active.contains_key(&game.id) {
@@ -92,6 +104,24 @@ pub fn spawn_process_watcher(
                                 .await;
                         }
                     }
+                }
+            }
+
+            // Immediately stop any active game that was deleted or disabled in DB.
+            let removed_ids: Vec<i64> = active
+                .keys()
+                .copied()
+                .filter(|id| !enabled_ids.contains(id))
+                .collect();
+            for id in removed_ids {
+                missing_since.remove(&id);
+                if let Some(name) = active.remove(&id) {
+                    let _ = tx
+                        .send(WatcherEvent::GameStopped {
+                            game_id: id,
+                            game_name: name,
+                        })
+                        .await;
                 }
             }
         }
@@ -138,13 +168,35 @@ pub fn is_system_daemon_process(name: &str, exe_path: Option<&str>, is_proton_or
         "services.exe",
         "lsass.exe",
         "fontdrvhost.exe",
+        "steam.exe",
+        "start.exe",
+        "tabtip.exe",
+        "winedevice.exe",
+        "plugplay.exe",
+        "rpcss.exe",
     ];
     if BLOCKED_EXACT.contains(&n.as_str()) {
         return true;
     }
 
-    const BLOCKED_PREFIXES: &[&str] = &["at-spi", "xdg-", "gvfs", "gnome-", "kded", "kwin", "plasmashell"];
-    if BLOCKED_PREFIXES.iter().any(|p| n.starts_with(p)) {
+    const BLOCKED_PREFIXES: &[&str] = &[
+        "at-spi",
+        "xdg-",
+        "gvfs",
+        "gnome-",
+        "kded",
+        "kwin",
+        "plasmashell",
+        "wine",
+    ];
+    if is_proton_or_wine && n.starts_with("wine") && n.ends_with(".exe") {
+        return true;
+    }
+    if BLOCKED_PREFIXES
+        .iter()
+        .filter(|p| **p != "wine")
+        .any(|p| n.starts_with(p))
+    {
         return true;
     }
 
@@ -170,21 +222,32 @@ pub fn is_system_daemon_process(name: &str, exe_path: Option<&str>, is_proton_or
     false
 }
 
+/// Extracts the most likely game `.exe` from Proton/Wine argv (last non-system `.exe`).
+pub fn pick_proton_exe_from_args(cmd_args: &[&str]) -> Option<String> {
+    cmd_args
+        .iter()
+        .rev()
+        .filter_map(|arg| {
+            let trimmed = arg.trim_matches(|c| c == '"' || c == '\'');
+            let base = basename_any_os(trimmed);
+            let lower = base.to_ascii_lowercase();
+            if lower.ends_with(".exe") && !is_system_daemon_process(base, None, true) {
+                Some(base.to_string())
+            } else {
+                None
+            }
+        })
+        .next()
+}
+
 /// Lists deduplicated running user processes to help pick executables from the UI.
 pub fn list_running_candidates() -> Vec<RunningProcessCandidate> {
-    let mut sys = System::new_with_specifics(
-        RefreshKind::nothing().with_processes(
-            ProcessRefreshKind::nothing()
-                .with_exe(UpdateKind::OnlyIfNotSet)
-                .with_cmd(UpdateKind::OnlyIfNotSet),
-        ),
-    );
+    let mut sys =
+        System::new_with_specifics(RefreshKind::nothing().with_processes(process_refresh_kind()));
     sys.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::All,
         true,
-        ProcessRefreshKind::nothing()
-            .with_exe(UpdateKind::OnlyIfNotSet)
-            .with_cmd(UpdateKind::OnlyIfNotSet),
+        process_refresh_kind(),
     );
 
     let mut seen: HashSet<String> = HashSet::new();
@@ -193,12 +256,13 @@ pub fn list_running_candidates() -> Vec<RunningProcessCandidate> {
     for (pid, proc_info) in sys.processes() {
         let name = proc_info.name().to_string_lossy().to_string();
         let exe_path = proc_info.exe().map(|p| p.to_string_lossy().to_string());
-        let cmdline = proc_info
+        let cmd_owned: Vec<String> = proc_info
             .cmd()
             .iter()
-            .map(|s| s.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join(" ");
+            .map(|s| s.to_string_lossy().to_string())
+            .collect();
+        let cmd_refs: Vec<&str> = cmd_owned.iter().map(|s| s.as_str()).collect();
+        let cmdline = cmd_owned.join(" ");
         let cmd_lower = cmdline.to_ascii_lowercase();
         let is_proton = name.to_ascii_lowercase().contains("wine") || cmd_lower.contains(".exe");
 
@@ -207,10 +271,7 @@ pub fn list_running_candidates() -> Vec<RunningProcessCandidate> {
         }
 
         let exe_hint = if is_proton {
-            cmdline
-                .split([' ', '"', '\'', '/', '\\'])
-                .find(|tok| tok.to_ascii_lowercase().ends_with(".exe"))
-                .map(|s| s.to_string())
+            pick_proton_exe_from_args(&cmd_refs)
         } else {
             proc_info
                 .exe()
@@ -257,10 +318,27 @@ mod tests {
         assert!(is_system_daemon_process("example-tray", None, false));
         assert!(is_system_daemon_process("example-daemon", None, false));
         assert!(is_system_daemon_process("svchost.exe", None, true));
+        assert!(is_system_daemon_process("steam.exe", None, true));
+        assert!(is_system_daemon_process("start.exe", None, true));
 
         assert!(!is_system_daemon_process("eldenring.exe", None, true));
         assert!(!is_system_daemon_process("Hades2.exe", None, true));
+        assert!(!is_system_daemon_process("PathOfExileSteam.exe", None, true));
         assert!(!is_system_daemon_process("blender", Some("/usr/bin/blender"), false));
         assert!(!is_system_daemon_process("obs", Some("/usr/bin/obs"), false));
+    }
+
+    #[test]
+    fn picks_real_game_exe_from_proton_cmdline() {
+        let args = [
+            r"C:\windows\system32\steam.exe",
+            r"C:\windows\system32\start.exe",
+            r"Z:\home\user\.local\share\Steam\steamapps\common\Path of Exile 2\PathOfExileSteam.exe",
+            "--nosound",
+        ];
+        assert_eq!(
+            pick_proton_exe_from_args(&args),
+            Some("PathOfExileSteam.exe".to_string())
+        );
     }
 }

@@ -178,9 +178,10 @@ class GeminiClient {
                     JSONObject().put("responseModalities", JSONArray().put("IMAGE"))
                 )
 
-            val url = "$BASE_URL/models/${config.geminiImageModel}:generateContent?key=$apiKey"
+            val url = "$BASE_URL/models/${config.geminiImageModel}:generateContent"
             val req = Request.Builder()
                 .url(url)
+                .header("x-goog-api-key", apiKey)
                 .post(payload.toString().toRequestBody(jsonType))
                 .build()
 
@@ -234,9 +235,10 @@ class GeminiClient {
             )
         }
 
-        val url = "$BASE_URL/models/$cleanModel:generateContent?key=$apiKey"
+        val url = "$BASE_URL/models/$cleanModel:generateContent"
         val req = Request.Builder()
             .url(url)
+            .header("x-goog-api-key", apiKey)
             .post(payload.toString().toRequestBody(jsonType))
             .build()
 
@@ -251,14 +253,20 @@ class GeminiClient {
                 )
             }
             val root = JSONObject(body)
-            val text = root.optJSONArray("candidates")
+            val respParts = root.optJSONArray("candidates")
                 ?.optJSONObject(0)
                 ?.optJSONObject("content")
                 ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optString("text")
-                .orEmpty()
-            return text
+                ?: return ""
+            var fallback = ""
+            for (i in 0 until respParts.length()) {
+                val p = respParts.optJSONObject(i) ?: continue
+                val txt = p.optString("text")
+                if (txt.isBlank()) continue
+                if (fallback.isEmpty()) fallback = txt
+                if (!p.optBoolean("thought", false)) return txt
+            }
+            return fallback
         }
     }
 

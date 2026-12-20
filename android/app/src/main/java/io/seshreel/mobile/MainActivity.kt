@@ -98,11 +98,14 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
 
-        vault = SecretVault(applicationContext)
-        repos = AppRepositories(LocalDb(applicationContext), vault)
-        pipeline = VideoPipeline(applicationContext, repos, vault)
+        val app = application as SeshReelApp
+        vault = app.vault
+        repos = app.repos
+        pipeline = app.pipeline
 
-        repos.log(LogLevel.Info, "system", "SeshReel Mobile v${BuildConfig.VERSION_NAME} iniciado.")
+        if (savedInstanceState == null) {
+            repos.log(LogLevel.Info, "system", "SeshReel Mobile v${BuildConfig.VERSION_NAME} iniciado.")
+        }
         extractSharedVideos(intent)
 
         setContent {
@@ -168,7 +171,12 @@ private fun SeshReelMobileApp(
     var showLogs by remember { mutableStateOf(false) }
     var showWizard by remember { mutableStateOf(!config.wizardCompleted) }
     var uploadOptions by remember { mutableStateOf(UploadOptions(projectId = projects.firstOrNull()?.id)) }
-    var cacheBytes by remember(episodes) { mutableStateOf(pipeline.calculateCacheBytes()) }
+    var cacheBytes by remember { mutableStateOf(0L) }
+    androidx.compose.runtime.LaunchedEffect(episodes.size, activeTab == MobileTab.Cota) {
+        cacheBytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            pipeline.calculateCacheBytes()
+        }
+    }
 
     var ytStatus by remember {
         mutableStateOf(
@@ -430,7 +438,10 @@ private fun SeshReelMobileApp(
                         BadgedBox(
                             badge = {
                                 if (errorCount > 0) {
-                                    Badge(containerColor = SrColors.Error) {
+                                    Badge(
+                                        containerColor = SrColors.Error,
+                                        contentColor = androidx.compose.ui.graphics.Color.White
+                                    ) {
                                         Text(errorCount.toString(), fontSize = 10.sp)
                                     }
                                 }

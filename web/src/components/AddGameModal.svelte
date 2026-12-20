@@ -34,6 +34,9 @@
   $effect(() => {
     if (!dialogEl) return;
     if (open && !dialogEl.open) {
+      name = '';
+      executable = '';
+      prompt = '';
       showPicker = false;
       procSearch = '';
       error = null;
@@ -85,7 +88,7 @@
     e.preventDefault();
     error = null;
     if (!name.trim()) {
-      error = t.games.name;
+      error = 'Informe o nome do jogo ou aplicativo.';
       return;
     }
     saving = true;

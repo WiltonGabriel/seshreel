@@ -37,6 +37,27 @@ pub async fn import_video_path(
     }
 }
 
+fn decode_header_utf8(headers: &HeaderMap, key: &str) -> Option<String> {
+    let raw = headers.get(key)?.to_str().ok()?;
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
 /// Accepts raw video bytes (drag-and-drop in browser mode) and saves them to `data_dir/imports/`.
 pub async fn upload_video_raw(
     State(state): State<WebState>,
@@ -51,10 +72,7 @@ pub async fn upload_video_raw(
         ));
     }
 
-    let raw_name = headers
-        .get("x-filename")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("video.mp4");
+    let raw_name = decode_header_utf8(&headers, "x-filename").unwrap_or_else(|| "video.mp4".to_string());
     let safe_name: String = raw_name
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' })
@@ -66,9 +84,7 @@ pub async fn upload_video_raw(
         .and_then(|s| s.parse::<i64>().ok())
         .filter(|&id| id > 0);
 
-    let user_context = headers
-        .get("x-context")
-        .and_then(|v| v.to_str().ok())
+    let user_context = decode_header_utf8(&headers, "x-context")
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
@@ -117,9 +133,7 @@ pub async fn upload_video_raw(
         .map(|s| !matches!(s.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
         .unwrap_or(true);
 
-    let custom_title = headers
-        .get("x-custom-title")
-        .and_then(|v| v.to_str().ok())
+    let custom_title = decode_header_utf8(&headers, "x-custom-title")
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 

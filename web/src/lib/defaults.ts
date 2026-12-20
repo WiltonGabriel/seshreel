@@ -233,7 +233,8 @@ export const DEFAULT_CONFIG: AppConfig = {
     language: 'auto',
     wizard_completed: false,
     minimize_to_tray: true,
-    start_minimized: false
+    start_minimized: false,
+    launch_at_login: true
   }
 };
 

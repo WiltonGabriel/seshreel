@@ -48,6 +48,8 @@ pub async fn render_edited_video(
     let mut fc_parts = Vec::new();
     let seg_count = keep_segments.len().max(1);
 
+    let has_audio = probe_has_audio(input_path).await;
+
     // 1. Video & audio segment trimming/concatenation
     let (v_base, a_base) = if keep_segments.is_empty() {
         ("[0:v]".to_string(), "[0:a]".to_string())
@@ -57,10 +59,12 @@ pub async fn render_edited_video(
             "[0:v]trim=start={:.3}:end={:.3},setpts=PTS-STARTPTS[v0]",
             s.start, s.end
         ));
-        fc_parts.push(format!(
-            "[0:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS[a0]",
-            s.start, s.end
-        ));
+        if has_audio {
+            fc_parts.push(format!(
+                "[0:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS[a0]",
+                s.start, s.end
+            ));
+        }
         ("[v0]".to_string(), "[a0]".to_string())
     } else {
         let mut concat_inputs = String::new();
@@ -69,31 +73,44 @@ pub async fn render_edited_video(
                 "[0:v]trim=start={:.3}:end={:.3},setpts=PTS-STARTPTS[vs{i}]",
                 s.start, s.end
             ));
-            fc_parts.push(format!(
-                "[0:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS[as{i}]",
-                s.start, s.end
-            ));
-            concat_inputs.push_str(&format!("[vs{i}][as{i}]"));
+            if has_audio {
+                fc_parts.push(format!(
+                    "[0:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS[as{i}]",
+                    s.start, s.end
+                ));
+                concat_inputs.push_str(&format!("[vs{i}][as{i}]"));
+            } else {
+                concat_inputs.push_str(&format!("[vs{i}]"));
+            }
         }
-        fc_parts.push(format!("{concat_inputs}concat=n={seg_count}:v=1:a=1[vcat][acat]"));
-        ("[vcat]".to_string(), "[acat]".to_string())
+        if has_audio {
+            fc_parts.push(format!("{concat_inputs}concat=n={seg_count}:v=1:a=1[vcat][acat]"));
+            ("[vcat]".to_string(), "[acat]".to_string())
+        } else {
+            fc_parts.push(format!("{concat_inputs}concat=n={seg_count}:v=1:a=0[vcat]"));
+            ("[vcat]".to_string(), String::new())
+        }
     };
 
     // 2. Audio filters (denoise + EBU R128 loudness normalization)
-    let mut a_filters = Vec::new();
-    if cfg.denoise_audio {
-        a_filters.push("highpass=f=80".to_string());
-        a_filters.push("lowpass=f=12000".to_string());
-        a_filters.push("afftdn=nf=-25".to_string());
-    }
-    if cfg.normalize_audio {
-        a_filters.push("loudnorm=I=-16:TP=-1.5:LRA=11".to_string());
-    }
-    let a_out = if a_filters.is_empty() {
-        a_base
+    let a_out = if !has_audio {
+        String::new()
     } else {
-        fc_parts.push(format!("{a_base}{}[aout]", a_filters.join(",")));
-        "[aout]".to_string()
+        let mut a_filters = Vec::new();
+        if cfg.denoise_audio {
+            a_filters.push("highpass=f=80".to_string());
+            a_filters.push("lowpass=f=12000".to_string());
+            a_filters.push("afftdn=nf=-25".to_string());
+        }
+        if cfg.normalize_audio {
+            a_filters.push("loudnorm=I=-16:TP=-1.5:LRA=11".to_string());
+        }
+        if a_filters.is_empty() {
+            a_base
+        } else {
+            fc_parts.push(format!("{a_base}{}[aout]", a_filters.join(",")));
+            "[aout]".to_string()
+        }
     };
 
     // 3. Video overlays: optional lower-third bar & optional watermark
@@ -143,8 +160,10 @@ pub async fn render_edited_video(
         args.push(fc_parts.join(";"));
         args.push("-map".into());
         args.push(v_cur);
-        args.push("-map".into());
-        args.push(a_out);
+        if has_audio && !a_out.is_empty() {
+            args.push("-map".into());
+            args.push(a_out);
+        }
     }
 
     args.extend([
@@ -156,10 +175,13 @@ pub async fn render_edited_video(
         "20".into(),
         "-pix_fmt".into(),
         "yuv420p".into(),
-        "-c:a".into(),
-        "aac".into(),
-        "-b:a".into(),
-        "192k".into(),
+    ]);
+    if has_audio {
+        args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
+    } else {
+        args.push("-an".into());
+    }
+    args.extend([
         "-movflags".into(),
         "+faststart".into(),
         output_path.display().to_string(),
@@ -189,4 +211,26 @@ pub async fn render_edited_video(
     }
 
     Ok(output_path.to_path_buf())
+}
+
+async fn probe_has_audio(path: &Path) -> bool {
+    let out = Command::new(resolve_media_binary("ffprobe", None))
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a",
+            "-show_entries",
+            "stream=index",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .await;
+    match out {
+        Ok(o) if o.status.success() => !String::from_utf8_lossy(&o.stdout).trim().is_empty(),
+        // Default to true if ffprobe is unavailable so normal videos keep audio.
+        _ => true,
+    }
 }

@@ -63,7 +63,8 @@ pub async fn extract_frames(
     let mut frames = Vec::with_capacity(timestamps.len());
 
     for (index, ts) in timestamps.into_iter().enumerate() {
-        let file_name = format_hms_filename(ts);
+        let base_name = format_hms_filename(ts);
+        let file_name = format!("frame_{index:02}_{base_name}");
         let out_path = out_dir.join(&file_name);
         let ts_arg = ts.to_string();
 

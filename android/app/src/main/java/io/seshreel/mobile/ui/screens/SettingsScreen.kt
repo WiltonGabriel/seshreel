@@ -323,12 +323,21 @@ fun SettingsScreen(
                     )
                 }
 
+                var shortMaxText by remember(draft.shortMaxDurationSecs) {
+                    mutableStateOf(draft.shortMaxDurationSecs.toString())
+                }
                 OutlinedTextField(
-                    value = draft.shortMaxDurationSecs.toString(),
+                    value = shortMaxText,
                     onValueChange = { raw ->
-                        raw.toIntOrNull()?.let { draft = draft.copy(shortMaxDurationSecs = it.coerceIn(15, 300)) }
+                        val digits = raw.filter { it.isDigit() }.take(3)
+                        shortMaxText = digits
+                        digits.toIntOrNull()?.let { parsed ->
+                            if (parsed in 15..300) {
+                                draft = draft.copy(shortMaxDurationSecs = parsed)
+                            }
+                        }
                     },
-                    label = { Text("Limite máximo de Shorts (segundos)") },
+                    label = { Text("Limite máximo de Shorts (15–300s)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

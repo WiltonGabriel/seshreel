@@ -91,6 +91,9 @@ class YoutubeUploader {
                 )
 
             val totalSize = videoFile.length()
+            if (totalSize <= 0L) {
+                throw IllegalStateException("Arquivo de vídeo está vazio ou inacessível.")
+            }
             val initReq = Request.Builder()
                 .url("$YT_UPLOAD/videos?uploadType=resumable&part=snippet,status")
                 .header("Authorization", "Bearer $accessToken")
@@ -110,6 +113,7 @@ class YoutubeUploader {
 
             var offset = 0L
             var videoId: String? = null
+            var retries = 0
             val chunk = ByteArray(CHUNK_SIZE)
             RandomAccessFile(videoFile, "r").use { raf ->
                 while (offset < totalSize && videoId == null) {
@@ -118,32 +122,68 @@ class YoutubeUploader {
                     val read = raf.read(chunk, 0, toRead)
                     if (read <= 0) break
                     val endByte = offset + read - 1
-                    val reqBody = chunk.copyOf(read).toRequestBody(videoType)
+                    val reqBody = chunk.toRequestBody(videoType, 0, read)
                     val putReq = Request.Builder()
                         .url(uploadUrl)
                         .header("Content-Range", "bytes $offset-$endByte/$totalSize")
                         .put(reqBody)
                         .build()
-                    val completedId: String? = http.newCall(putReq).execute().use { res ->
-                        when (res.code) {
-                            308 -> {
-                                offset += read
-                                onProgress(offset)
-                                null
-                            }
-                            200, 201 -> {
-                                offset = totalSize
-                                onProgress(offset)
-                                val body = res.body?.string().orEmpty()
-                                val id = JSONObject(body).optString("id")
-                                if (id.isBlank()) throw IllegalStateException("Upload concluído sem videoId.")
-                                id
-                            }
-                            else -> {
-                                val err = res.body?.string().orEmpty().take(180)
-                                throw IllegalStateException("Erro no envio ao YouTube (HTTP ${res.code}): $err")
+                    val outcome: Pair<Long?, String?>? = try {
+                        http.newCall(putReq).execute().use { res ->
+                            when (res.code) {
+                                308 -> {
+                                    retries = 0
+                                    val rangeHeader = res.header("Range")
+                                    val ackedEnd = rangeHeader?.substringAfter("-", "")?.toLongOrNull()
+                                    val nextOffset = if (ackedEnd != null && ackedEnd >= 0L) ackedEnd + 1L else offset + read
+                                    nextOffset to null
+                                }
+                                200, 201 -> {
+                                    val body = res.body?.string().orEmpty()
+                                    val id = JSONObject(body).optString("id")
+                                    if (id.isBlank()) throw IllegalStateException("Upload concluído sem videoId.")
+                                    totalSize to id
+                                }
+                                500, 502, 503, 504 -> null
+                                else -> {
+                                    val err = res.body?.string().orEmpty().take(180)
+                                    throw IllegalStateException("Erro no envio ao YouTube (HTTP ${res.code}): $err")
+                                }
                             }
                         }
+                    } catch (_: java.io.IOException) {
+                        null
+                    }
+
+                    if (outcome == null) {
+                        if (retries >= 3) {
+                            throw IllegalStateException("Conexão instável durante o envio ao YouTube. Tente novamente.")
+                        }
+                        retries += 1
+                        kotlinx.coroutines.delay(1500L * retries)
+                        val probeReq = Request.Builder()
+                            .url(uploadUrl)
+                            .header("Content-Range", "bytes */$totalSize")
+                            .put(ByteArray(0).toRequestBody(videoType))
+                            .build()
+                        val recoveredOffset = runCatching {
+                            http.newCall(probeReq).execute().use { probeRes ->
+                                if (probeRes.code == 308) {
+                                    probeRes.header("Range")?.substringAfter("-", "")?.toLongOrNull()?.plus(1L)
+                                } else null
+                            }
+                        }.getOrNull()
+                        if (recoveredOffset != null && recoveredOffset in 0L..totalSize) {
+                            offset = recoveredOffset
+                            onProgress(offset)
+                        }
+                        continue
+                    }
+
+                    val (nextOffset, completedId) = outcome
+                    if (nextOffset != null) {
+                        offset = nextOffset
+                        onProgress(offset)
                     }
                     if (completedId != null) {
                         videoId = completedId

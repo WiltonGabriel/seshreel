@@ -174,15 +174,45 @@ class AppRepositories(private val db: LocalDb, private val vault: SecretVault) {
         refreshProjects()
     }
 
+    @Synchronized
     fun incrementEpisodeNumber(projectId: Long): Int {
-        val project = getProject(projectId) ?: getOrCreateDefaultProject()
-        val current = project.nextEpisodeNumber
-        val values = ContentValues().apply {
-            put("next_episode_number", current + 1)
+        val dbWrite = db.writableDatabase
+        dbWrite.beginTransaction()
+        try {
+            val project = getProject(projectId) ?: getOrCreateDefaultProject()
+            val current = project.nextEpisodeNumber
+            val values = ContentValues().apply {
+                put("next_episode_number", current + 1)
+            }
+            dbWrite.update("projects", values, "id = ?", arrayOf(project.id.toString()))
+            dbWrite.setTransactionSuccessful()
+            refreshProjects()
+            return current
+        } finally {
+            dbWrite.endTransaction()
         }
-        db.writableDatabase.update("projects", values, "id = ?", arrayOf(project.id.toString()))
-        refreshProjects()
-        return current
+    }
+
+    /**
+     * Marks any episodes left in-flight (Queued/Processing/Uploading) after an OS kill/crash
+     * as Failed so the user can cleanly retry them instead of seeing forever-spinning items.
+     */
+    fun recoverStaleEpisodes() {
+        val stale = loadEpisodesFromDb().filter {
+            it.state == EpisodeState.Queued ||
+                it.state == EpisodeState.Processing ||
+                it.state == EpisodeState.Uploading
+        }
+        for (ep in stale) {
+            upsertEpisode(
+                ep.copy(
+                    state = EpisodeState.Failed,
+                    stepLabel = "Interrompido",
+                    errorMessage = "O processo foi interrompido antes de concluir.",
+                    errorAction = "Toque em Retentar para continuar."
+                )
+            )
+        }
     }
 
     fun setProjectPlaylistId(projectId: Long, playlistId: String) {

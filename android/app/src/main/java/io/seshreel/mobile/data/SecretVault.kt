@@ -16,6 +16,7 @@ import javax.crypto.spec.GCMParameterSpec
 class SecretVault(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    @Synchronized
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
@@ -47,15 +48,26 @@ class SecretVault(context: Context) {
     fun get(key: String): String? {
         val stored = prefs.getString(key, null) ?: return null
         val parts = stored.split(":")
-        if (parts.size != 2) return null
+        if (parts.size != 2) {
+            remove(key)
+            return null
+        }
         return runCatching {
             val iv = Base64.decode(parts[0], Base64.NO_WRAP)
             val ciphertext = Base64.decode(parts[1], Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
             String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        }.onFailure { err ->
+            if (err is javax.crypto.AEADBadTagException ||
+                err is android.security.keystore.KeyPermanentlyInvalidatedException
+            ) {
+                remove(key)
+            }
         }.getOrNull()
     }
+
+    fun hasValidSecret(key: String): Boolean = !get(key).isNullOrBlank()
 
     fun remove(key: String) {
         prefs.edit().remove(key).apply()

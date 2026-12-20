@@ -31,6 +31,7 @@
   let obsPassword = $state('');
   let aiApiKey = $state('');
   let saving = $state(false);
+  let saveError = $state<string | null>(null);
   let initialized = $state(false);
 
   $effect(() => {
@@ -68,6 +69,7 @@
 
   async function finish() {
     saving = true;
+    saveError = null;
     try {
       draft.ui.wizard_completed = true;
       await api.saveSettings(draft, {
@@ -75,6 +77,8 @@
         aiApiKey: aiApiKey || undefined
       });
       onComplete(draft);
+    } catch (e) {
+      saveError = e instanceof Error ? e.message : 'Erro ao salvar configuração inicial.';
     } finally {
       saving = false;
     }
@@ -136,6 +140,12 @@
         hasAiKey={Boolean(aiApiKey) || secretsConfigured.includes('ai_api_key')}
         onJump={(i) => (step = i)}
       />
+    {/if}
+
+    {#if saveError}
+      <div class="mt-4 rounded-xl px-4 py-2.5 text-xs" style="background: var(--sr-error-soft); color: var(--sr-error)">
+        {saveError}
+      </div>
     {/if}
 
     <div class="mt-8 flex items-center justify-between">

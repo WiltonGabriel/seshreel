@@ -195,6 +195,7 @@ impl AiProvider for CliAiProvider {
 
         let mut cmd = Command::new(&bin);
         cmd.args(&args)
+            .kill_on_drop(true)
             .stdin(if use_stdin { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -247,6 +248,7 @@ impl AiProvider for CliAiProvider {
         let start = Instant::now();
         let mut cmd = Command::new(&bin);
         cmd.args(&args)
+            .kill_on_drop(true)
             .stdin(if use_stdin { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

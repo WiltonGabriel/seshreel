@@ -467,6 +467,7 @@ fun WizardScreen(
                         if (step == 2 && apiKeyInput.isNotBlank()) onSaveApiKey(apiKeyInput)
                         step += 1
                     } else {
+                        if (apiKeyInput.isNotBlank()) onSaveApiKey(apiKeyInput)
                         onFinish(draft.copy(wizardCompleted = true))
                     }
                 },

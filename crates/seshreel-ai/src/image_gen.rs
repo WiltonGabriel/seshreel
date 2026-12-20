@@ -47,7 +47,7 @@ pub async fn generate_ai_thumbnail(
         .replace("{title}", title);
 
     let mut parts = vec![json!({ "text": prompt })];
-    if let Ok(bytes) = std::fs::read(reference_frame) {
+    if let Ok(bytes) = tokio::fs::read(reference_frame).await {
         let mime = match reference_frame
             .extension()
             .and_then(|e| e.to_str())

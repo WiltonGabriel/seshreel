@@ -170,75 +170,90 @@ pub async fn run_oauth_loopback_flow(
 }
 
 async fn wait_for_oauth_code(listener: &TcpListener, expected_state: &str) -> Result<String, AppError> {
-    let (mut stream, _) = listener.accept().await.map_err(|e| {
-        AppError::new(
-            ErrorModule::Youtube,
-            "yt_oauth_accept_failed",
-            format!("Falha ao receber retorno OAuth: {e}"),
-            "Tente conectar novamente.",
-        )
-    })?;
+    loop {
+        let (mut stream, _) = listener.accept().await.map_err(|e| {
+            AppError::new(
+                ErrorModule::Youtube,
+                "yt_oauth_accept_failed",
+                format!("Falha ao receber retorno OAuth: {e}"),
+                "Tente conectar novamente.",
+            )
+        })?;
 
-    let mut buf = [0u8; 4096];
-    let n = stream.read(&mut buf).await.unwrap_or(0);
-    let req = String::from_utf8_lossy(&buf[..n]);
-    let first_line = req.lines().next().unwrap_or("");
-    let path_and_query = first_line.split_whitespace().nth(1).unwrap_or("/");
-    let parsed = Url::parse(&format!("http://127.0.0.1{path_and_query}")).ok();
+        let mut buf = [0u8; 4096];
+        let n = stream.read(&mut buf).await.unwrap_or(0);
+        if n == 0 {
+            // Browser speculative preconnect closed without sending data — keep waiting.
+            continue;
+        }
+        let req = String::from_utf8_lossy(&buf[..n]);
+        let first_line = req.lines().next().unwrap_or("");
+        let path_and_query = first_line.split_whitespace().nth(1).unwrap_or("/");
+        if path_and_query.starts_with("/favicon.ico")
+            || (!path_and_query.starts_with("/callback") && !path_and_query.contains("code=") && !path_and_query.contains("error="))
+        {
+            let _ = stream
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .await;
+            continue;
+        }
 
-    let mut code = None;
-    let mut returned_state = None;
-    let mut error = None;
-    if let Some(u) = parsed {
-        for (k, v) in u.query_pairs() {
-            match k.as_ref() {
-                "code" => code = Some(v.into_owned()),
-                "state" => returned_state = Some(v.into_owned()),
-                "error" => error = Some(v.into_owned()),
-                _ => {}
+        let parsed = Url::parse(&format!("http://127.0.0.1{path_and_query}")).ok();
+
+        let mut code = None;
+        let mut returned_state = None;
+        let mut error = None;
+        if let Some(u) = parsed {
+            for (k, v) in u.query_pairs() {
+                match k.as_ref() {
+                    "code" => code = Some(v.into_owned()),
+                    "state" => returned_state = Some(v.into_owned()),
+                    "error" => error = Some(v.into_owned()),
+                    _ => {}
+                }
             }
         }
+
+        let ok = error.is_none() && code.is_some() && returned_state.as_deref() == Some(expected_state);
+        let html = if ok {
+            "<!doctype html><html><body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;display:grid;place-items:center;height:100vh;margin:0'><div style='text-align:center'><h2>Conta Google conectada</h2><p>Você já pode fechar esta aba e voltar ao SeshReel.</p></div></body></html>"
+        } else {
+            "<!doctype html><html><body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;display:grid;place-items:center;height:100vh;margin:0'><div style='text-align:center'><h2>Falha na autorização</h2><p>Volte ao SeshReel e tente conectar novamente.</p></div></body></html>"
+        };
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            html.len(),
+            html
+        );
+        let _ = stream.write_all(resp.as_bytes()).await;
+
+        if let Some(err) = error {
+            return Err(AppError::new(
+                ErrorModule::Youtube,
+                "yt_oauth_denied",
+                format!("Autorização Google recusada: {err}"),
+                "Conclua a permissão do YouTube no navegador e tente novamente.",
+            ));
+        }
+
+        if returned_state.as_deref() != Some(expected_state) {
+            return Err(AppError::new(
+                ErrorModule::Youtube,
+                "yt_oauth_state_mismatch",
+                "Estado OAuth inválido recebido do navegador",
+                "Tente conectar sua conta novamente.",
+            ));
+        }
+
+        return code.ok_or_else(|| {
+            AppError::new(
+                ErrorModule::Youtube,
+                "yt_oauth_code_missing",
+                "Código de autorização ausente no retorno do Google",
+                "Tente conectar sua conta novamente.",
+            )
+        });
     }
-
-    let ok = error.is_none() && code.is_some() && returned_state.as_deref() == Some(expected_state);
-    let html = if ok {
-        "<!doctype html><html><body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;display:grid;place-items:center;height:100vh;margin:0'><div style='text-align:center'><h2>Conta Google conectada</h2><p>Você já pode fechar esta aba e voltar ao SeshReel.</p></div></body></html>"
-    } else {
-        "<!doctype html><html><body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;display:grid;place-items:center;height:100vh;margin:0'><div style='text-align:center'><h2>Falha na autorização</h2><p>Volte ao SeshReel e tente conectar novamente.</p></div></body></html>"
-    };
-    let resp = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        html.len(),
-        html
-    );
-    let _ = stream.write_all(resp.as_bytes()).await;
-
-    if let Some(err) = error {
-        return Err(AppError::new(
-            ErrorModule::Youtube,
-            "yt_oauth_denied",
-            format!("Autorização Google recusada: {err}"),
-            "Conclua a permissão do YouTube no navegador e tente novamente.",
-        ));
-    }
-
-    if returned_state.as_deref() != Some(expected_state) {
-        return Err(AppError::new(
-            ErrorModule::Youtube,
-            "yt_oauth_state_mismatch",
-            "Estado OAuth inválido recebido do navegador",
-            "Tente conectar sua conta novamente.",
-        ));
-    }
-
-    code.ok_or_else(|| {
-        AppError::new(
-            ErrorModule::Youtube,
-            "yt_oauth_code_missing",
-            "Código de autorização ausente no retorno do Google",
-            "Tente conectar sua conta novamente.",
-        )
-    })
 }
 
 async fn exchange_code_for_tokens(

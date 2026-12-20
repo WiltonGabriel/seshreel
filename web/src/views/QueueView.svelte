@@ -43,6 +43,7 @@
   let reviewTitles = $state<Record<string, string>>({});
   let reviewDescriptions = $state<Record<string, string>>({});
   let approvingId = $state<string | null>(null);
+  let busyId = $state<string | null>(null);
 
   async function handleApprove(ep: Episode) {
     approvingId = ep.id;
@@ -52,8 +53,30 @@
         reviewTitles[ep.id] ?? ep.title ?? undefined,
         reviewDescriptions[ep.id] ?? ep.description ?? undefined
       );
+    } catch {
+      // error is surfaced by App actionError banner
     } finally {
       approvingId = null;
+    }
+  }
+
+  async function handleRetry(id: string) {
+    if (busyId === id) return;
+    busyId = id;
+    try {
+      await onRetry(id);
+    } finally {
+      busyId = null;
+    }
+  }
+
+  async function handlePublishWithoutAi(id: string) {
+    if (busyId === id) return;
+    busyId = id;
+    try {
+      await onPublishWithoutAi(id);
+    } finally {
+      busyId = null;
     }
   }
 
@@ -355,15 +378,17 @@
               <div class="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onclick={() => void onRetry(ep.id)}
+                  disabled={busyId === ep.id}
+                  onclick={() => void handleRetry(ep.id)}
                   class="sr-spring sr-font-display cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-semibold text-white"
                   style="background: var(--sr-accent)"
                 >
-                  Retentar
+                  {busyId === ep.id ? 'Reenviando…' : 'Retentar'}
                 </button>
                 <button
                   type="button"
-                  onclick={() => void onPublishWithoutAi(ep.id)}
+                  disabled={busyId === ep.id}
+                  onclick={() => void handlePublishWithoutAi(ep.id)}
                   class="sr-spring sr-font-display cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-semibold"
                   style="background: var(--sr-surface-high); color: var(--sr-text)"
                 >

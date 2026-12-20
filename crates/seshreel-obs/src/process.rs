@@ -99,6 +99,45 @@ impl ObsProcessManager {
         let _ = child.kill();
         let _ = child.wait();
     }
+
+    pub async fn stop_if_launched_by_us_async(&mut self) {
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+
+        let pid = child.id().to_string();
+        #[cfg(unix)]
+        {
+            let _ = tokio::process::Command::new("kill")
+                .args(["-TERM", &pid])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .await;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let _ = tokio::process::Command::new("taskkill")
+                .args(["/PID", &pid])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .await;
+        }
+
+        for _ in 0..50 {
+            match child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
+                Err(_) => break,
+            }
+        }
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 impl Default for ObsProcessManager {

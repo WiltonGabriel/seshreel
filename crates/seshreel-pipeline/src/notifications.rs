@@ -21,12 +21,26 @@ pub fn send_desktop_notification(title: &str, body: &str, is_error: bool) {
     #[cfg(target_os = "linux")]
     {
         let urgency = if is_error { "critical" } else { "normal" };
-        let _ = Command::new("notify-send")
-            .args(["--app-name", "SeshReel", "--urgency", urgency, title, body])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        let title = title.to_string();
+        let body = body.to_string();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let _ = tokio::process::Command::new("notify-send")
+                    .args(["--app-name", "SeshReel", "--urgency", urgency, &title, &body])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .await;
+            });
+        } else {
+            let _ = Command::new("notify-send")
+                .args(["--app-name", "SeshReel", "--urgency", urgency, &title, &body])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
     }
 
     #[cfg(target_os = "windows")]

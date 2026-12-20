@@ -2,7 +2,10 @@ use chrono::Utc;
 use serde_json::{Map, Value};
 use seshreel_core::{LogEvent, LogLevel};
 use std::fmt;
+use std::sync::atomic::{AtomicI64, Ordering};
 use tokio::sync::{broadcast, mpsc};
+
+static LIVE_EVENT_SEQ: AtomicI64 = AtomicI64::new(1_000_000);
 use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::{Context, Layer};
@@ -107,7 +110,7 @@ impl<S: Subscriber> Layer<S> for EventBusLayer {
         };
 
         let log_event = LogEvent {
-            id: 0,
+            id: LIVE_EVENT_SEQ.fetch_add(1, Ordering::Relaxed),
             timestamp: Utc::now().to_rfc3339(),
             level: map_level(meta.level()),
             module,
