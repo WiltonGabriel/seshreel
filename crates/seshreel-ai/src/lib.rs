@@ -3,12 +3,14 @@ pub mod image_gen;
 pub mod parser;
 pub mod prompt;
 pub mod providers;
+pub mod transcribe;
 
 pub use edit_plan::{generate_edit_plan, parse_edit_plan};
 pub use image_gen::generate_ai_thumbnail;
 pub use parser::parse_ai_response;
 pub use prompt::build_user_prompt;
 pub use providers::{ApiAiProvider, CliAiProvider, api as api_provider, cli as cli_provider};
+pub use transcribe::{SubtitleCue, format_srt, parse_subtitle_cues, transcribe_audio_to_cues};
 
 use seshreel_core::{
     AiConfig, AiGenerateRequest, AiGenerateResponse, AiProvider, AiProviderKind, AppError,

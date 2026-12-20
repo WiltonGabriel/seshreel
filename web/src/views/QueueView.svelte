@@ -95,6 +95,7 @@
     if (ep.substate === 'awaiting_review') return 'Revisão';
     if (ep.substate === 'paused_quota') return 'Cota YouTube';
     if (ep.substate === 'editing') return 'Editando';
+    if (ep.substate === 'subtitling') return 'Legendas';
     if (ep.substate === 'ai_generating') return 'IA';
     if (ep.substate === 'rendering_thumbnail') return 'Capa';
     if (ep.substate?.startsWith('paused')) return t.queue.paused;

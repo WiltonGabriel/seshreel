@@ -1,8 +1,10 @@
 pub mod render;
 pub mod silence;
+pub mod subtitles;
 
 pub use render::render_edited_video;
 pub use silence::{KeepSegment, build_keep_segments, detect_silences};
+pub use subtitles::{burn_subtitles_into_video, escape_subtitles_filter_path};
 
 use crate::probe::VideoProbe;
 use seshreel_core::{AiEditPlan, AppError, EditingConfig, EditingPreset};

@@ -315,10 +315,21 @@ fn not_connected_err() -> AppError {
 }
 
 fn map_connect_err(host: &str, port: u16, err: obws::error::Error) -> AppError {
+    let is_local = matches!(
+        host.trim().to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1"
+    );
+    if is_local && !crate::process::is_obs_process_running() {
+        return AppError::obs(
+            "obs_not_running",
+            "OBS Studio está fechado no momento",
+            "Isso é normal — o SeshReel abre o OBS automaticamente quando um jogo iniciar. Abra o OBS apenas se quiser testar a conexão agora.",
+        );
+    }
     AppError::obs(
         "obs_ws_unreachable",
         format!("OBS Studio não respondeu em {host}:{port} ({err})"),
-        "Se o OBS estiver fechado, isso é normal — o SeshReel abre o OBS automaticamente quando um jogo iniciar. Para testar agora, abra o OBS e confirme Ferramentas > Configurações do Servidor WebSocket.",
+        "Confirme se o servidor WebSocket está ativado no OBS em Ferramentas > Configurações do Servidor WebSocket, com a porta e senha corretas.",
     )
 }
 

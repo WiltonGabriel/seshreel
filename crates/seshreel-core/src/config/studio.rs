@@ -90,6 +90,8 @@ pub struct EditingConfig {
     pub lower_third_role: String,
     pub lower_third_accent_hex: String,
     pub lower_third_duration_secs: u32,
+    #[serde(default)]
+    pub subtitles_enabled: bool,
     pub auto_detect_shorts: bool,
     pub short_max_duration_secs: u32,
     pub short_require_vertical: bool,
@@ -117,6 +119,7 @@ impl Default for EditingConfig {
             lower_third_role: String::new(),
             lower_third_accent_hex: "#1E3A8A".to_string(),
             lower_third_duration_secs: 6,
+            subtitles_enabled: false,
             auto_detect_shorts: true,
             short_max_duration_secs: 180,
             short_require_vertical: true,

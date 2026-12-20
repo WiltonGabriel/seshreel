@@ -90,6 +90,7 @@ mod tests {
         assert!(!cfg.ui.auto_exit_after_session);
         assert_eq!(cfg.rules.disk_guard_min_gb, 10);
         assert_eq!(cfg.rules.split_interval_mins, 60);
+        assert_eq!(cfg.rules.start_delay_secs, 10);
         assert_eq!(cfg.destination.mode, DestinationMode::Local);
         assert_eq!(cfg.ai.frame_count, 12);
     }

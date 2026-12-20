@@ -206,6 +206,31 @@
         </div>
       </div>
 
+      <!-- Optional watermark -->
+      <div class="flex flex-wrap items-center gap-2 rounded-2xl p-3.5" style="background: var(--sr-surface-low)">
+        <span class="text-xs font-medium flex-1 truncate">
+          Marca d'água no vídeo (PNG): <span class="sr-font-mono opacity-75">{draft.editing.watermark_path || 'Nenhuma'}</span>
+        </span>
+        {#if draft.editing.watermark_path}
+          <button
+            type="button"
+            onclick={() => (draft.editing.watermark_path = null)}
+            class="sr-spring cursor-pointer rounded-full px-3 py-1.5 text-xs font-semibold"
+            style="background: var(--sr-error-soft); color: var(--sr-error)"
+          >
+            Limpar
+          </button>
+        {/if}
+        <button
+          type="button"
+          onclick={() => pickAsset('watermark_path', ['png'])}
+          class="sr-spring flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold"
+          style="background: var(--sr-surface-high); color: var(--sr-text)"
+        >
+          <FolderOpen size={12} /> Escolher
+        </button>
+      </div>
+
       <!-- Lower third -->
       <div class="flex flex-col gap-3 rounded-2xl p-4" style="background: var(--sr-surface-low); border: 1px solid var(--sr-border)">
         <div class="flex items-center justify-between">
@@ -252,32 +277,33 @@
           </div>
         {/if}
       </div>
-
-      <!-- Optional watermark -->
-      <div class="flex flex-wrap items-center gap-2 rounded-2xl p-3.5" style="background: var(--sr-surface-low)">
-        <span class="text-xs font-medium flex-1 truncate">
-          Marca d'água no vídeo (PNG): <span class="sr-font-mono opacity-75">{draft.editing.watermark_path || 'Nenhuma'}</span>
-        </span>
-        {#if draft.editing.watermark_path}
-          <button
-            type="button"
-            onclick={() => (draft.editing.watermark_path = null)}
-            class="sr-spring cursor-pointer rounded-full px-3 py-1.5 text-xs font-semibold"
-            style="background: var(--sr-error-soft); color: var(--sr-error)"
-          >
-            Limpar
-          </button>
-        {/if}
-        <button
-          type="button"
-          onclick={() => pickAsset('watermark_path', ['png'])}
-          class="sr-spring flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold"
-          style="background: var(--sr-surface-high); color: var(--sr-text)"
-        >
-          <FolderOpen size={12} /> Escolher
-        </button>
-      </div>
     {/if}
+
+    <!-- Automatic Subtitles (AI Transcription) -->
+    <div class="flex flex-col gap-2.5 rounded-2xl p-4" style="background: var(--sr-surface-low); border: 1px solid var(--sr-border)">
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <span class="sr-font-display text-xs font-semibold block">Legendas automáticas no vídeo (Transcrição por IA)</span>
+          <span class="text-[11px]" style="color: var(--sr-text-muted)">
+            Transcreve a fala com IA e grava as legendas sincronizadas direto no vídeo (adaptadas para 16:9 e Shorts).
+          </span>
+        </div>
+        <ToggleSwitch
+          checked={draft.editing.subtitles_enabled ?? false}
+          label="Ativar legendas automáticas"
+          onChange={(v) => (draft.editing.subtitles_enabled = v)}
+        />
+      </div>
+      <div
+        class="rounded-xl px-3 py-2 text-[11px] leading-snug"
+        style={draft.editing.subtitles_enabled
+          ? 'background: var(--sr-warning-soft); border: 1px solid rgba(245, 158, 11, 0.35); color: var(--sr-text);'
+          : 'background: var(--sr-surface-high); color: var(--sr-text-muted);'}
+      >
+        <strong style={draft.editing.subtitles_enabled ? 'color: var(--sr-warning)' : ''}>Aviso de consumo:</strong>
+        transcrever o áudio completo usa significativamente mais tokens/cota da sua API de IA (requer provedor via API como Gemini) e aumenta o tempo de renderização do vídeo.
+      </div>
+    </div>
 
     <!-- Editable Edit System Prompt -->
     <div class="grid gap-1.5 pt-1">

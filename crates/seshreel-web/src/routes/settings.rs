@@ -109,13 +109,17 @@ pub async fn test_obs(
         }
         Err(e) => {
             if !payload.silent {
-                tracing::error!(
-                    module = "obs",
-                    error_code = %e.code,
-                    suggested_action = %e.suggested_action,
-                    "{}",
-                    e.root_cause
-                );
+                if e.code == "obs_not_running" {
+                    tracing::info!(module = "obs", "{}", e.root_cause);
+                } else {
+                    tracing::error!(
+                        module = "obs",
+                        error_code = %e.code,
+                        suggested_action = %e.suggested_action,
+                        "{}",
+                        e.root_cause
+                    );
+                }
             }
             app_error_response(e)
         }

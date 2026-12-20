@@ -198,6 +198,7 @@ export interface EditingConfig {
   lower_third_role: string;
   lower_third_accent_hex: string;
   lower_third_duration_secs: number;
+  subtitles_enabled?: boolean;
   auto_detect_shorts: boolean;
   short_max_duration_secs: number;
   short_require_vertical: boolean;

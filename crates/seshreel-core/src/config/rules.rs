@@ -9,13 +9,17 @@ pub enum StorageLimitAction {
     CleanupUploaded,
 }
 
+fn default_start_delay_secs() -> u32 {
+    10
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RecordingRulesConfig {
     pub split_interval_mins: u32,
     pub short_tail_merge_mins: u32,
     pub min_session_discard_secs: u32,
-    #[serde(default)]
+    #[serde(default = "default_start_delay_secs")]
     pub start_delay_secs: u32,
     pub disk_guard_min_gb: u64,
     pub max_app_storage_gb: u64,
@@ -38,7 +42,7 @@ impl Default for RecordingRulesConfig {
             split_interval_mins: 60,
             short_tail_merge_mins: 15,
             min_session_discard_secs: 120,
-            start_delay_secs: 0,
+            start_delay_secs: 10,
             disk_guard_min_gb: 10,
             max_app_storage_gb: 0,
             max_app_storage_action: StorageLimitAction::Warn,

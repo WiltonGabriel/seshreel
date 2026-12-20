@@ -31,6 +31,7 @@
   let audioDevicesLoadedOnce = $state(false);
   let obsTest = $state<ObsConnectionInfo | null>(null);
   let obsError = $state<string | null>(null);
+  let obsErrorCode = $state<string | null>(null);
   let obsAction = $state<string | null>(null);
   let testing = $state(false);
   let sceneResult = $state<ObsSceneSetupResult | null>(null);
@@ -68,12 +69,14 @@
     testing = true;
     obsTest = null;
     obsError = null;
+    obsErrorCode = null;
     obsAction = null;
     try {
       obsTest = await api.testObs(draft.obs.host, Number(draft.obs.port), obsPassword);
     } catch (e) {
       if (e instanceof ApiError && e.payload) {
         obsError = e.payload.root_cause;
+        obsErrorCode = e.payload.code;
         obsAction = e.payload.suggested_action;
       } else {
         obsError = 'Falha ao conectar ao OBS.';
@@ -350,8 +353,15 @@
 {/if}
 
 {#if obsError}
-  <div class="rounded-2xl p-4 text-xs" style="background: var(--sr-error-soft); color: var(--sr-error)">
-    <p class="font-semibold">{obsError}</p>
+  <div
+    class="rounded-2xl p-4 text-xs"
+    style={obsErrorCode === 'obs_not_running'
+      ? 'background: var(--sr-warning-soft); border: 1px solid rgba(245, 158, 11, 0.35); color: var(--sr-text)'
+      : 'background: var(--sr-error-soft); color: var(--sr-error)'}
+  >
+    <p class="font-semibold" style={obsErrorCode === 'obs_not_running' ? 'color: var(--sr-warning)' : ''}>
+      {obsError}
+    </p>
     {#if obsAction}<p class="mt-1 opacity-90">{obsAction}</p>{/if}
   </div>
 {/if}

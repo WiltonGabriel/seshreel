@@ -1,13 +1,13 @@
 use super::{MAX_AI_AUDIO_BYTES, pending_video_path};
-use seshreel_ai::generate_edit_plan;
+use seshreel_ai::{format_srt, generate_edit_plan, transcribe_audio_to_cues};
 use seshreel_core::{
     AiEditPlanRequest, AppConfig, AppError, AppMode, EditingPreset, Episode,
     EpisodeProcessingOverrides, EpisodeState, Game, UploadProcessingMode,
 };
 use seshreel_db::Database;
 use seshreel_media::{
-    ExtractedFrame, VideoProbe, apply_video_editing, detect_is_short, detect_silences,
-    extract_ai_audio, extract_frames, probe_video,
+    ExtractedFrame, VideoProbe, apply_video_editing, burn_subtitles_into_video, detect_is_short,
+    detect_silences, extract_ai_audio, extract_frames, probe_video,
 };
 use seshreel_watcher::check_smart_pause;
 use std::path::{Path, PathBuf};
@@ -131,7 +131,7 @@ pub(crate) async fn prepare_episode_media(
                 audio_path: edit_plan_audio.clone(),
                 frame_paths: vec![],
             };
-            match generate_edit_plan(&cfg.ai, api_key, plan_req).await {
+            match generate_edit_plan(&cfg.ai, api_key.clone(), plan_req).await {
                 Ok(plan) => {
                     if let Ok(json_str) = serde_json::to_string(&plan) {
                         let _ = db.episodes().save_edit_plan(episode_id, &json_str);
@@ -215,6 +215,81 @@ pub(crate) async fn prepare_episode_media(
     } else {
         None
     };
+
+    // Optional AI audio transcription & burned-in subtitles (always falls back cleanly on error).
+    if cfg.editing.subtitles_enabled
+        && use_ai
+        && overrides.upload_mode != UploadProcessingMode::Ready
+    {
+        let _ = db
+            .episodes()
+            .update_state(episode_id, EpisodeState::Processing, Some("subtitling"));
+
+        let sub_audio = match audio_path.clone() {
+            Some(p) => Some(p),
+            None => {
+                let out_mp3 = tmp_dir.join("audio_subtitles.mp3");
+                extract_ai_audio(&working_video, &out_mp3, probe.duration_secs, MAX_AI_AUDIO_BYTES)
+                    .await
+                    .ok()
+            }
+        };
+
+        if let Some(sub_audio_path) = sub_audio {
+            match transcribe_audio_to_cues(&cfg.ai, api_key.clone(), &sub_audio_path, probe.duration_secs).await {
+                Ok(cues) if !cues.is_empty() => {
+                    let cue_count = cues.len();
+                    let srt_path = tmp_dir.join("subtitles.srt");
+                    let srt_text = format_srt(&cues);
+                    if tokio::fs::write(&srt_path, srt_text).await.is_ok() {
+                        let subtitled_out = tmp_dir.join("video_subtitled.mp4");
+                        match burn_subtitles_into_video(&working_video, &srt_path, &subtitled_out, is_short).await {
+                            Ok(out_path) => {
+                                working_video = out_path;
+                                if let Ok(p) = probe_video(&working_video).await {
+                                    probe = p;
+                                }
+                                tracing::info!(
+                                    module = "ffmpeg",
+                                    episode_id = %episode_id,
+                                    "Legendas geradas e aplicadas no vídeo ({cue_count} trechos)."
+                                );
+                            }
+                            Err(e) => {
+                                tracing::warn!(
+                                    module = "ffmpeg",
+                                    episode_id = %episode_id,
+                                    "Queima de legendas ignorada ({}); mantendo vídeo sem legendas.",
+                                    e.root_cause
+                                );
+                            }
+                        }
+                    }
+                }
+                Ok(_) => {
+                    tracing::info!(
+                        module = "ai",
+                        episode_id = %episode_id,
+                        "Nenhuma fala detectada para legendas; mantendo vídeo sem legendas."
+                    );
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        module = "ai",
+                        episode_id = %episode_id,
+                        "Transcrição de legendas ignorada ({}); mantendo vídeo sem legendas.",
+                        e.root_cause
+                    );
+                }
+            }
+        } else {
+            tracing::warn!(
+                module = "ffmpeg",
+                episode_id = %episode_id,
+                "Áudio indisponível para transcrição de legendas; mantendo vídeo sem legendas."
+            );
+        }
+    }
 
     let _ = db
         .episodes()

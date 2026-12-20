@@ -146,6 +146,39 @@ impl Default for ObsProcessManager {
     }
 }
 
+/// Best-effort check for whether an OBS Studio process is currently running locally.
+pub fn is_obs_process_running() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        if Command::new("pgrep")
+            .args(["-x", "obs"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return true;
+        }
+        Command::new("pgrep")
+            .args(["-f", "obs-studio"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let Ok(out) = Command::new("tasklist")
+            .args(["/FI", "IMAGENAME eq obs64.exe"])
+            .output()
+        else {
+            return false;
+        };
+        let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+        text.contains("obs64.exe") || text.contains("obs32.exe")
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        false
+    }
+}
+
 fn default_obs_binary() -> &'static str {
     if cfg!(target_os = "windows") {
         "obs64.exe"
