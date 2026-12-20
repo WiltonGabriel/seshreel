@@ -1,6 +1,8 @@
 package io.seshreel.mobile.ui.theme
 
-import android.app.Activity
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -8,7 +10,6 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowInsetsControllerCompat
 import io.seshreel.mobile.domain.ThemePreference
@@ -85,12 +86,17 @@ fun SeshReelTheme(
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as? Activity)?.window ?: return@SideEffect
-            @Suppress("DEPRECATION")
-            window.statusBarColor = scheme.background.toArgb()
-            @Suppress("DEPRECATION")
-            window.navigationBarColor = scheme.surface.toArgb()
-            val controller = WindowInsetsControllerCompat(window, view)
+            val activity = view.context as? ComponentActivity ?: return@SideEffect
+            val barStyle = if (useDark) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT
+                )
+            }
+            activity.enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+            val controller = WindowInsetsControllerCompat(activity.window, view)
             controller.isAppearanceLightStatusBars = !useDark
             controller.isAppearanceLightNavigationBars = !useDark
         }

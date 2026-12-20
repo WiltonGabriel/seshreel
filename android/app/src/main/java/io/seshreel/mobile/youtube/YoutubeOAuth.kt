@@ -56,6 +56,8 @@ object YoutubeOAuth {
     private const val TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
     private const val SCOPE = "https://www.googleapis.com/auth/youtube"
 
+    private val secureRandom = SecureRandom()
+
     private val http = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -198,7 +200,7 @@ object YoutubeOAuth {
 
     private fun generatePkceVerifier(): String {
         val bytes = ByteArray(32)
-        SecureRandom().nextBytes(bytes)
+        secureRandom.nextBytes(bytes)
         return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
     }
 

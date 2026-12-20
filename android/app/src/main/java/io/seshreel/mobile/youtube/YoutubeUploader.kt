@@ -109,9 +109,10 @@ class YoutubeUploader {
             }
 
             var offset = 0L
+            var videoId: String? = null
             val chunk = ByteArray(CHUNK_SIZE)
             RandomAccessFile(videoFile, "r").use { raf ->
-                while (offset < totalSize) {
+                while (offset < totalSize && videoId == null) {
                     val toRead = min(CHUNK_SIZE.toLong(), totalSize - offset).toInt()
                     raf.seek(offset)
                     val read = raf.read(chunk, 0, toRead)
@@ -135,7 +136,7 @@ class YoutubeUploader {
                                 val body = res.body?.string().orEmpty()
                                 val id = JSONObject(body).optString("id")
                                 if (id.isBlank()) throw IllegalStateException("Upload concluído sem videoId.")
-                                return@runCatching id
+                                videoId = id
                             }
                             else -> {
                                 val err = res.body?.string().orEmpty().take(180)
@@ -145,7 +146,7 @@ class YoutubeUploader {
                     }
                 }
             }
-            throw IllegalStateException("Upload finalizado inesperadamente sem confirmação.")
+            videoId ?: throw IllegalStateException("Upload finalizado inesperadamente sem confirmação.")
         }
     }
 
