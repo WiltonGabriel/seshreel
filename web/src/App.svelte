@@ -1,0 +1,320 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { api, subscribeLogs } from './lib/api';
+  import {
+    cloneConfig,
+    DEFAULT_CONFIG,
+    defaultSystemPromptFor,
+    isDefaultSystemPrompt
+  } from './lib/defaults';
+  import {
+    DICT,
+    loadInitialLanguage,
+    resolveLanguage,
+    saveLanguagePreference,
+    type LanguagePreference
+  } from './lib/i18n';
+  import { applyTheme, loadInitialTheme } from './lib/theme';
+  import type {
+    AppConfig,
+    AppStorageStatus,
+    DailyQuotaSummary,
+    DiskStatus,
+    Episode,
+    Game,
+    LiveRecordingStatus,
+    LogEvent,
+    NavTab,
+    SmartPauseStatus,
+    ThemePreference
+  } from './lib/types';
+  import BottomDock from './components/BottomDock.svelte';
+  import QueueView from './views/QueueView.svelte';
+  import GamesView from './views/GamesView.svelte';
+  import QuotaView from './views/QuotaView.svelte';
+  import HistoryView from './views/HistoryView.svelte';
+  import LogsView from './views/LogsView.svelte';
+  import SettingsView from './views/SettingsView.svelte';
+  import WizardView from './views/WizardView.svelte';
+
+  let activeTab = $state<NavTab>('fila');
+  let settingsSubTab = $state<string>('Geral');
+  let theme = $state<ThemePreference>(loadInitialTheme());
+  let langPref = $state<LanguagePreference>(loadInitialLanguage());
+  let wizardChecked = $state(false);
+
+  const resolvedLang = $derived(resolveLanguage(langPref));
+  const t = $derived(DICT[resolvedLang]);
+
+  let obsConnected = $state(false);
+  let disk = $state<DiskStatus | null>(null);
+  let appStorage = $state<AppStorageStatus | null>(null);
+  let recording = $state<LiveRecordingStatus>({
+    active: false,
+    session_id: null,
+    game_id: null,
+    game_name: null,
+    episode_number: null,
+    trigger_mode: null,
+    started_at: null,
+    elapsed_secs: 0,
+    next_split_in_secs: null,
+    current_file: null,
+    split_supported: true,
+    obs_connected: false
+  });
+  let queueItems = $state<Episode[]>([]);
+  let smartPause = $state<SmartPauseStatus | null>(null);
+  let games = $state<Game[]>([]);
+  let historyItems = $state<Episode[]>([]);
+  let quota = $state<DailyQuotaSummary | null>(null);
+  let logs = $state<LogEvent[]>([]);
+  let config = $state<AppConfig>(cloneConfig(DEFAULT_CONFIG));
+  let secretsConfigured = $state<string[]>([]);
+
+  const SEEN_ERR_KEY = 'seshreel-last-seen-error-id';
+  let lastSeenErrorId = $state(
+    Number(typeof localStorage !== 'undefined' ? localStorage.getItem(SEEN_ERR_KEY) ?? '0' : '0') || 0
+  );
+
+  const errorCount = $derived(
+    logs.filter((l) => l.level === 'error' && l.id > lastSeenErrorId).length
+  );
+
+  function markErrorsSeen() {
+    const maxId = logs.reduce((acc, l) => (l.level === 'error' && l.id > acc ? l.id : acc), lastSeenErrorId);
+    if (maxId > lastSeenErrorId) {
+      lastSeenErrorId = maxId;
+      try {
+        localStorage.setItem(SEEN_ERR_KEY, String(maxId));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }
+
+  $effect(() => {
+    if (activeTab === 'logs') {
+      markErrorsSeen();
+    }
+  });
+
+  function setTheme(next: ThemePreference) {
+    theme = next;
+    applyTheme(next);
+  }
+
+  function setLanguage(next: LanguagePreference) {
+    langPref = next;
+    saveLanguagePreference(next);
+    if (isDefaultSystemPrompt(config.ai.system_prompt)) {
+      config = {
+        ...config,
+        ai: {
+          ...config.ai,
+          system_prompt: defaultSystemPromptFor(resolveLanguage(next))
+        },
+        ui: {
+          ...config.ui,
+          language: next
+        }
+      };
+    }
+  }
+
+  async function refreshAll() {
+    const [h, q, g, hist, qta, lg, cfg] = await Promise.allSettled([
+      api.health(),
+      api.queue(),
+      api.listGames(),
+      api.history(),
+      api.quota(),
+      api.logs({ limit: 150 }),
+      api.getSettings()
+    ]);
+
+    if (h.status === 'fulfilled') {
+      obsConnected = h.value.obs_connected;
+      disk = h.value.disk;
+      appStorage = h.value.app_storage ?? null;
+    }
+    if (q.status === 'fulfilled') {
+      recording = q.value.recording;
+      queueItems = q.value.items;
+      smartPause = q.value.smart_pause ?? null;
+    }
+    if (g.status === 'fulfilled') games = g.value;
+    if (hist.status === 'fulfilled') historyItems = hist.value;
+    if (qta.status === 'fulfilled') quota = qta.value;
+    if (lg.status === 'fulfilled') logs = lg.value;
+    if (cfg.status === 'fulfilled') {
+      const loaded = cfg.value.config;
+      if (!wizardChecked) {
+        wizardChecked = true;
+        if (loaded.ui.theme) {
+          setTheme(loaded.ui.theme);
+        }
+        if (loaded.ui.language) {
+          langPref = loaded.ui.language;
+          saveLanguagePreference(loaded.ui.language);
+        }
+        if (isDefaultSystemPrompt(loaded.ai.system_prompt)) {
+          loaded.ai.system_prompt = defaultSystemPromptFor(
+            resolveLanguage(loaded.ui.language ?? langPref)
+          );
+        }
+        if (!loaded.ui.wizard_completed) {
+          activeTab = 'wizard';
+        }
+      }
+      config = loaded;
+      secretsConfigured = cfg.value.secrets_configured;
+    }
+  }
+
+  async function stopRecording() {
+    await api.stopRecording();
+    await refreshAll();
+  }
+
+  async function skipWizard() {
+    const next = cloneConfig(config);
+    next.ui.wizard_completed = true;
+    try {
+      await api.saveSettings(next);
+      config = next;
+    } catch {
+      // ignore save errors on skip
+    }
+    activeTab = 'fila';
+  }
+
+  function openSettings(subTab = 'Geral') {
+    settingsSubTab = subTab;
+    activeTab = 'ajustes';
+  }
+
+  onMount(() => {
+    applyTheme(theme);
+    void refreshAll();
+
+    const unsubscribeLogs = subscribeLogs((event) => {
+      logs = [event, ...logs].slice(0, 300);
+    });
+
+    const interval = setInterval(() => {
+      void (async () => {
+        try {
+          const [h, q] = await Promise.all([api.health(), api.queue()]);
+          obsConnected = h.obs_connected;
+          disk = h.disk;
+          appStorage = h.app_storage ?? null;
+          recording = q.recording;
+          queueItems = q.items;
+          smartPause = q.smart_pause ?? null;
+        } catch {
+          // ignore transient poll failures
+        }
+      })();
+    }, 2000);
+
+    return () => {
+      unsubscribeLogs();
+      clearInterval(interval);
+    };
+  });
+</script>
+
+<div class="sr-ambient-canvas flex min-h-screen flex-col">
+  {#if activeTab === 'wizard'}
+    <main class="flex-1">
+      <WizardView
+        {config}
+        {secretsConfigured}
+        onComplete={(next) => {
+          config = next;
+          activeTab = 'fila';
+          void refreshAll();
+        }}
+        onSkip={skipWizard}
+      />
+    </main>
+  {:else}
+    <main class="mx-auto w-full max-w-6xl flex-1 px-6 pt-8 pb-28">
+      {#if activeTab === 'fila'}
+        <QueueView
+          {recording}
+          {obsConnected}
+          {games}
+          {config}
+          items={queueItems}
+          {smartPause}
+          {t}
+          onStop={stopRecording}
+          onRetry={async (id) => {
+            await api.retryEpisode(id);
+            await refreshAll();
+          }}
+          onPublishWithoutAi={async (id) => {
+            await api.publishWithoutAi(id);
+            await refreshAll();
+          }}
+          onApprove={async (id, title, description) => {
+            await api.approveEpisode(id, title, description);
+            await refreshAll();
+          }}
+          onOpenGames={() => (activeTab = 'jogos')}
+          onImported={() => void refreshAll()}
+        />
+      {:else if activeTab === 'jogos'}
+        <GamesView {games} {recording} appMode={config.mode} {t} onRefresh={refreshAll} />
+      {:else if activeTab === 'cota'}
+        <QuotaView
+          {quota}
+          {disk}
+          {appStorage}
+          {config}
+          {t}
+          onOpenSettings={openSettings}
+          onRefresh={() => void refreshAll()}
+        />
+      {:else if activeTab === 'historico'}
+        <HistoryView items={historyItems} {t} />
+      {:else if activeTab === 'logs'}
+        <LogsView
+          {logs}
+          {t}
+          onCleared={() => {
+            logs = [];
+          }}
+        />
+      {:else if activeTab === 'ajustes'}
+        <SettingsView
+          {config}
+          {secretsConfigured}
+          {theme}
+          {langPref}
+          {resolvedLang}
+          {t}
+          initialTab={settingsSubTab}
+          onThemeChange={setTheme}
+          onLanguageChange={setLanguage}
+          onSaved={(next, keys) => {
+            config = next;
+            secretsConfigured = keys;
+            void refreshAll();
+          }}
+          onOpenWizard={() => (activeTab = 'wizard')}
+        />
+      {/if}
+    </main>
+
+    <BottomDock
+      active={activeTab}
+      appMode={config.mode}
+      {t}
+      {errorCount}
+      onSelect={(tab) => (activeTab = tab)}
+    />
+  {/if}
+</div>

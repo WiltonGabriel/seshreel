@@ -1,0 +1,67 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/seshreel-core",
+    "crates/seshreel-db",
+    "crates/seshreel-secrets",
+    "crates/seshreel-logging",
+    "crates/seshreel-obs",
+    "crates/seshreel-watcher",
+    "crates/seshreel-media",
+    "crates/seshreel-ai",
+    "crates/seshreel-destination",
+    "crates/seshreel-pipeline",
+    "crates/seshreel-web",
+    "crates/seshreel-app",
+    "crates/seshreel-desktop",
+]
+
+[workspace.package]
+version = "0.1.0-beta.1"
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[workspace.dependencies]
+seshreel-core = { path = "crates/seshreel-core" }
+seshreel-db = { path = "crates/seshreel-db" }
+seshreel-secrets = { path = "crates/seshreel-secrets" }
+seshreel-logging = { path = "crates/seshreel-logging" }
+seshreel-obs = { path = "crates/seshreel-obs" }
+seshreel-watcher = { path = "crates/seshreel-watcher" }
+seshreel-media = { path = "crates/seshreel-media" }
+seshreel-ai = { path = "crates/seshreel-ai" }
+seshreel-destination = { path = "crates/seshreel-destination" }
+seshreel-pipeline = { path = "crates/seshreel-pipeline" }
+seshreel-web = { path = "crates/seshreel-web" }
+
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v7", "serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
+tracing-appender = "0.2"
+directories = "6"
+rusqlite = { version = "0.34", features = ["bundled", "chrono"] }
+r2d2 = "0.8"
+r2d2_sqlite = "0.27"
+keyring = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+obws = "0.14"
+sysinfo = "0.33"
+axum = "0.8"
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+rust-embed = "8"
+mime_guess = "2"
+clap = { version = "4", features = ["derive"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+open = "5"
+async-trait = "0.1"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+tauri-plugin-dialog = "2"

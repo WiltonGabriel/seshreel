@@ -1,0 +1,250 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+mod tray;
+
+use commands::DesktopState;
+use seshreel_core::AppPaths;
+use seshreel_db::Database;
+use seshreel_logging::init_logging;
+use seshreel_pipeline::SessionCoordinator;
+use seshreel_secrets::CompositeSecretStore;
+use seshreel_watcher::{InboxVideoEvent, WatcherEvent, spawn_inbox_watcher, spawn_process_watcher};
+use seshreel_web::{CoordinatorHandle, WebState, build_router};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::{Emitter, Manager, WindowEvent};
+use tokio::sync::mpsc;
+
+#[tokio::main]
+async fn main() {
+    let paths = match AppPaths::resolve() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("[seshreel] erro ao resolver diretórios: {e}");
+            std::process::exit(1);
+        }
+    };
+    if let Err(e) = paths.ensure_dirs() {
+        eprintln!("[seshreel] erro ao criar diretórios: {e}");
+        std::process::exit(1);
+    }
+
+    let db = match Database::open(&paths.db_path) {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("[seshreel] erro ao abrir banco SQLite: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let cfg = db.settings().load_config().unwrap_or_default();
+
+    // Single-instance guard: bind the local hook server before spawning watchers or opening a window.
+    let addr: SocketAddr = format!("{}:{}", cfg.server.host, cfg.server.port)
+        .parse()
+        .unwrap_or_else(|_| SocketAddr::from(([127, 0, 0, 1], 48765)));
+    let listener = match tokio::net::TcpListener::bind(addr).await {
+        Ok(l) => l,
+        Err(_) => {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            if let Ok(Ok(mut stream)) = tokio::time::timeout(
+                Duration::from_millis(1500),
+                tokio::net::TcpStream::connect(addr),
+            )
+            .await
+            {
+                let req = format!(
+                    "POST /api/system/focus HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(req.as_bytes()).await;
+                let _ = stream.flush().await;
+                let mut buf = [0u8; 256];
+                let _ = tokio::time::timeout(Duration::from_millis(500), stream.read(&mut buf)).await;
+            }
+            return;
+        }
+    };
+    let (focus_tx, mut focus_rx) = mpsc::unbounded_channel::<()>();
+
+    let log_handle = init_logging(&paths.logs_dir, db.clone());
+    let secrets = Arc::new(CompositeSecretStore::new(paths.secrets_fallback_path.clone()));
+
+    let coordinator = Arc::new(SessionCoordinator::new(
+        db.clone(),
+        secrets.clone(),
+        paths.data_dir.clone(),
+    ));
+    coordinator.recover_stale_sessions();
+    let _disk_guard = coordinator.clone().spawn_disk_guard_loop();
+
+    // Passive process watcher (zero injection).
+    let (watch_tx, mut watch_rx) = mpsc::channel::<WatcherEvent>(32);
+    let db_for_watcher = db.clone();
+    let _watcher_task = spawn_process_watcher(
+        move || db_for_watcher.games().list().unwrap_or_default(),
+        Duration::from_secs(cfg.rules.watcher_poll_secs.max(1)),
+        Duration::from_secs(cfg.rules.watcher_exit_debounce_secs.max(1)),
+        watch_tx,
+    );
+
+    let coord_for_watcher = coordinator.clone();
+    tokio::spawn(async move {
+        while let Some(ev) = watch_rx.recv().await {
+            coord_for_watcher.handle_watcher_event(ev).await;
+        }
+    });
+
+    // Optional watched inbox folder for automatic video ingestion (Creator/Both modes).
+    let (inbox_tx, mut inbox_rx) = mpsc::channel::<InboxVideoEvent>(16);
+    let db_for_inbox = db.clone();
+    let _inbox_task = spawn_inbox_watcher(
+        move || {
+            db_for_inbox
+                .settings()
+                .load_config()
+                .ok()
+                .and_then(|c| c.rules.inbox_dir)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+        },
+        Duration::from_secs(4),
+        inbox_tx,
+    );
+    let coord_for_inbox = coordinator.clone();
+    tokio::spawn(async move {
+        while let Some(ev) = inbox_rx.recv().await {
+            let _ = coord_for_inbox
+                .import_video_path(
+                    ev.file_path,
+                    seshreel_core::ImportVideoOptions {
+                        copy_into_imports: true,
+                        ..Default::default()
+                    },
+                )
+                .await;
+        }
+    });
+
+    // Keep the local 127.0.0.1 hook server running so `seshreel run --game -- %command%` works seamlessly.
+    let hook_state = WebState {
+        db: db.clone(),
+        secrets: secrets.clone(),
+        logs: log_handle.clone(),
+        coordinator: coordinator.clone(),
+        logs_dir: paths.logs_dir.clone(),
+        focus_tx: Some(focus_tx),
+    };
+    let _ = build_router;
+    tokio::spawn(async move {
+        let _ = seshreel_web::build_router_serve(listener, hook_state).await;
+    });
+
+    let desktop_state = DesktopState {
+        db: db.clone(),
+        secrets,
+        coordinator,
+        data_dir: paths.data_dir,
+        logs_dir: paths.logs_dir,
+    };
+
+    let start_minimized = cfg.ui.start_minimized;
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(desktop_state)
+        .invoke_handler(tauri::generate_handler![
+            commands::get_health,
+            commands::get_system_info,
+            commands::list_games,
+            commands::create_game,
+            commands::update_game,
+            commands::delete_game,
+            commands::list_processes,
+            commands::get_game_memory,
+            commands::open_game_folder,
+            commands::get_queue,
+            commands::start_manual_recording,
+            commands::stop_recording,
+            commands::retry_episode,
+            commands::publish_without_ai,
+            commands::approve_episode,
+            commands::get_history,
+            commands::get_quota,
+            commands::get_logs,
+            commands::clear_logs,
+            commands::get_settings,
+            commands::save_settings,
+            commands::test_obs,
+            commands::test_ai,
+            commands::list_ai_models,
+            commands::setup_obs_scene,
+            commands::list_audio_devices,
+            commands::test_notification,
+            commands::install_ffmpeg,
+            commands::import_video,
+            commands::cleanup_uploaded_files,
+            commands::get_youtube_status,
+            commands::save_youtube_credentials,
+            commands::start_youtube_auth,
+            commands::disconnect_youtube,
+            commands::export_diagnostics,
+            commands::get_diagnostics_text,
+            commands::save_diagnostics_to_path,
+        ])
+        .setup(move |app| {
+            let _ = tray::setup_tray(app.handle());
+
+            if start_minimized
+                && let Some(win) = app.get_webview_window("main")
+            {
+                let _ = win.hide();
+            }
+
+            // Forward real-time structured logs into the native Tauri window.
+            let handle = app.handle().clone();
+            let mut rx = log_handle.subscribe();
+            tokio::spawn(async move {
+                while let Ok(event) = rx.recv().await {
+                    let _ = handle.emit("seshreel://log", &event);
+                }
+            });
+
+            // Bring existing window to front when a second instance signals focus.
+            let focus_handle = app.handle().clone();
+            tokio::spawn(async move {
+                while focus_rx.recv().await.is_some() {
+                    if let Some(win) = focus_handle.get_webview_window("main") {
+                        let _ = win.show();
+                        let _ = win.unminimize();
+                        let _ = win.set_focus();
+                    }
+                }
+            });
+
+            tracing::info!(
+                module = "system",
+                "SeshReel Desktop v{} iniciado (Tauri v2)",
+                env!("CARGO_PKG_VERSION")
+            );
+            Ok(())
+        })
+        .on_window_event(move |window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let minimize = db
+                    .settings()
+                    .load_config()
+                    .map(|c| c.ui.minimize_to_tray)
+                    .unwrap_or(true);
+                if minimize {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("Erro ao executar aplicativo desktop SeshReel");
+}

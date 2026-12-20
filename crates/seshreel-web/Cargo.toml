@@ -1,0 +1,31 @@
+[package]
+name = "seshreel-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+mime_guess.workspace = true
+open.workspace = true
+rust-embed.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+seshreel-ai.workspace = true
+seshreel-core.workspace = true
+seshreel-db.workspace = true
+seshreel-destination.workspace = true
+seshreel-logging.workspace = true
+seshreel-obs.workspace = true
+seshreel-watcher.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tower.workspace = true
+http-body-util = "0.1"

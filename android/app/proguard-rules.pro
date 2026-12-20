@@ -1,0 +1,1 @@
+# SeshReel Mobile ProGuard rules

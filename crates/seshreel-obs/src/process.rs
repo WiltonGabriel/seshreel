@@ -1,0 +1,145 @@
+use seshreel_core::{AppError, ObsConfig};
+use std::process::{Child, Command, Stdio};
+
+/// Manages optional minimized launch and graceful close of OBS when SeshReel owns the process.
+pub struct ObsProcessManager {
+    child: Option<Child>,
+}
+
+impl ObsProcessManager {
+    pub fn new() -> Self {
+        Self { child: None }
+    }
+
+    pub fn build_command(config: &ObsConfig) -> Command {
+        let bin = match config.executable_path.as_deref() {
+            Some(p) if !p.trim().is_empty() => p,
+            _ => default_obs_binary(),
+        };
+
+        let mut cmd = Command::new(bin);
+        for arg in &config.launch_args {
+            if !arg.trim().is_empty() {
+                cmd.arg(arg);
+            }
+        }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        cmd
+    }
+
+    pub fn launch_if_configured(&mut self, config: &ObsConfig) -> Result<bool, AppError> {
+        if !config.auto_launch {
+            return Ok(false);
+        }
+        let mut cmd = Self::build_command(config);
+        let child = cmd.spawn().map_err(|e| {
+            AppError::obs(
+                "obs_launch_failed",
+                format!("Falha ao abrir o OBS automaticamente: {e}"),
+                "Informe o caminho do executável do OBS em Ajustes > OBS ou abra o OBS manualmente.",
+            )
+        })?;
+        self.child = Some(child);
+        Ok(true)
+    }
+
+    pub fn has_exited(&mut self) -> bool {
+        self.child
+            .as_mut()
+            .and_then(|c| c.try_wait().ok())
+            .flatten()
+            .is_some()
+    }
+
+    pub fn stop_if_launched_by_us(&mut self) {
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+
+        let pid = child.id().to_string();
+        #[cfg(unix)]
+        {
+            let _ = Command::new("kill")
+                .args(["-TERM", &pid])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            // Omit `/F` so Windows sends WM_CLOSE allowing Qt/OBS to remove its sentinel cleanly.
+            let _ = Command::new("taskkill")
+                .args(["/PID", &pid])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+
+        for _ in 0..50 {
+            match child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+                Err(_) => break,
+            }
+        }
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+impl Default for ObsProcessManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn default_obs_binary() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "obs64.exe"
+    } else {
+        "obs"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_obs_command_with_launch_args() {
+        let cfg = ObsConfig {
+            executable_path: Some("obs".into()),
+            launch_args: vec!["--minimize-to-tray".into()],
+            ..ObsConfig::default()
+        };
+        let cmd = ObsProcessManager::build_command(&cfg);
+        assert_eq!(cmd.get_program(), "obs");
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(args, vec!["--minimize-to-tray"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stops_child_gracefully_without_hanging() {
+        let child = Command::new("sleep").arg("10").spawn().unwrap();
+        let mut mgr = ObsProcessManager { child: Some(child) };
+        let start = std::time::Instant::now();
+        mgr.stop_if_launched_by_us();
+        assert!(start.elapsed() < std::time::Duration::from_secs(3));
+        assert!(mgr.child.is_none());
+    }
+}

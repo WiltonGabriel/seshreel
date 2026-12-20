@@ -1,0 +1,32 @@
+[package]
+name = "seshreel-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "seshreel-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+seshreel-ai.workspace = true
+seshreel-core.workspace = true
+seshreel-db.workspace = true
+seshreel-destination.workspace = true
+seshreel-logging.workspace = true
+seshreel-obs.workspace = true
+seshreel-pipeline.workspace = true
+seshreel-secrets.workspace = true
+seshreel-watcher.workspace = true
+seshreel-web.workspace = true
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog.workspace = true
+open.workspace = true
+tokio.workspace = true
+tracing.workspace = true

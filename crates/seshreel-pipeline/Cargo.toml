@@ -1,0 +1,21 @@
+[package]
+name = "seshreel-pipeline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+seshreel-core.workspace = true
+seshreel-db.workspace = true
+seshreel-obs.workspace = true
+seshreel-watcher.workspace = true
+seshreel-media.workspace = true
+seshreel-ai.workspace = true
+seshreel-destination.workspace = true
+seshreel-web.workspace = true
+tokio.workspace = true
+tracing.workspace = true

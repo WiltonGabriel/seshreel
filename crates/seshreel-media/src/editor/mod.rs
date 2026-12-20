@@ -1,0 +1,162 @@
+pub mod render;
+pub mod silence;
+
+pub use render::render_edited_video;
+pub use silence::{KeepSegment, build_keep_segments, detect_silences};
+
+use crate::probe::VideoProbe;
+use seshreel_core::{AiEditPlan, AppError, EditingConfig, EditingPreset};
+use std::path::{Path, PathBuf};
+
+/// Classifies a video as Short (YouTube Shorts / TikTok) based on user-configured thresholds.
+pub fn detect_is_short(probe: &VideoProbe, max_duration_secs: u32, require_vertical: bool) -> bool {
+    if probe.duration_secs <= 0.0 || probe.duration_secs > max_duration_secs.max(1) as f64 {
+        return false;
+    }
+    if require_vertical {
+        probe.height >= probe.width && probe.height > 0
+    } else {
+        true
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct EditOutcome {
+    pub output_path: PathBuf,
+    pub edited: bool,
+    pub segments_kept: usize,
+}
+
+/// Applies the configured video editing preset (`None`, `Basic`, `Polished`, `AiDirected`).
+/// For `EditingPreset::None`, returns the input path untouched with zero re-encoding.
+#[allow(clippy::too_many_arguments)]
+pub async fn apply_video_editing(
+    input_path: &Path,
+    output_path: &Path,
+    probe: &VideoProbe,
+    cfg: &EditingConfig,
+    effective_preset: EditingPreset,
+    ai_plan: Option<&AiEditPlan>,
+    is_short: bool,
+) -> Result<EditOutcome, AppError> {
+    if effective_preset == EditingPreset::None {
+        return Ok(EditOutcome {
+            output_path: input_path.to_path_buf(),
+            edited: false,
+            segments_kept: 1,
+        });
+    }
+
+    let (trim_edges, cut_middle, use_denoise, use_lower_third) = match effective_preset {
+        EditingPreset::None => unreachable!(),
+        EditingPreset::Basic => (cfg.trim_silence_edges, false, false, false),
+        EditingPreset::Polished => (
+            cfg.trim_silence_edges,
+            cfg.cut_middle_pauses,
+            cfg.denoise_audio,
+            cfg.lower_third_enabled,
+        ),
+        EditingPreset::AiDirected => (
+            cfg.trim_silence_edges,
+            cfg.cut_middle_pauses,
+            cfg.denoise_audio,
+            cfg.lower_third_enabled,
+        ),
+    };
+
+    let keep_segments = if let Some(plan) = ai_plan
+        && !plan.keep_segments.is_empty()
+    {
+        plan.keep_segments
+            .iter()
+            .map(|s| KeepSegment {
+                start: s.start_secs,
+                end: s.end_secs,
+            })
+            .collect()
+    } else if trim_edges || cut_middle {
+        let silences = detect_silences(input_path, cfg.silence_noise_db, cfg.min_silence_secs).await;
+        build_keep_segments(probe.duration_secs, &silences, trim_edges, cut_middle, 0.25)
+    } else {
+        vec![KeepSegment {
+            start: 0.0,
+            end: probe.duration_secs,
+        }]
+    };
+
+    let mut effective_cfg = cfg.clone();
+    effective_cfg.denoise_audio = use_denoise;
+    effective_cfg.lower_third_enabled = use_lower_third;
+
+    let lt_title = ai_plan
+        .and_then(|p| p.lower_third_title.as_deref())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            if !cfg.lower_third_name.trim().is_empty() {
+                Some(cfg.lower_third_name.as_str())
+            } else {
+                None
+            }
+        });
+    let lt_sub = ai_plan
+        .and_then(|p| p.lower_third_subtitle.as_deref())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            if !cfg.lower_third_role.trim().is_empty() {
+                Some(cfg.lower_third_role.as_str())
+            } else {
+                None
+            }
+        });
+
+    let out = render_edited_video(
+        input_path,
+        output_path,
+        &keep_segments,
+        &effective_cfg,
+        lt_title,
+        lt_sub,
+        probe.width,
+        probe.height,
+        is_short,
+    )
+    .await?;
+
+    Ok(EditOutcome {
+        output_path: out,
+        edited: true,
+        segments_kept: keep_segments.len(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_shorts_and_long_videos_by_threshold() {
+        let vertical_short = VideoProbe {
+            duration_secs: 55.0,
+            width: 1080,
+            height: 1920,
+            size_bytes: 1,
+        };
+        let vertical_long = VideoProbe {
+            duration_secs: 240.0,
+            width: 1080,
+            height: 1920,
+            size_bytes: 1,
+        };
+        let horizontal_short = VideoProbe {
+            duration_secs: 90.0,
+            width: 1920,
+            height: 1080,
+            size_bytes: 1,
+        };
+
+        assert!(detect_is_short(&vertical_short, 180, true));
+        assert!(!detect_is_short(&vertical_long, 180, true));
+        assert!(!detect_is_short(&horizontal_short, 180, true));
+        assert!(detect_is_short(&horizontal_short, 180, false));
+    }
+}

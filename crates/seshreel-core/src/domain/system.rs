@@ -1,0 +1,87 @@
+use crate::domain::TriggerMode;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiskStatus {
+    pub path: String,
+    pub free_bytes: u64,
+    pub total_bytes: u64,
+    pub free_gb: f64,
+    pub min_guard_gb: u64,
+    pub is_low: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AppStorageStatus {
+    pub path: String,
+    pub used_bytes: u64,
+    pub used_gb: f64,
+    pub max_gb: u64,
+    pub usage_pct: f64,
+    pub warning: bool,
+    pub exceeded: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct YoutubeAuthStatus {
+    pub configured: bool,
+    pub connected: bool,
+    pub channel_title: Option<String>,
+    pub account_email: Option<String>,
+    pub redirect_uri: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LiveRecordingStatus {
+    pub active: bool,
+    pub session_id: Option<String>,
+    pub game_id: Option<i64>,
+    pub game_name: Option<String>,
+    pub episode_number: Option<i64>,
+    pub trigger_mode: Option<TriggerMode>,
+    pub started_at: Option<String>,
+    pub elapsed_secs: u64,
+    pub next_split_in_secs: Option<u64>,
+    pub current_file: Option<String>,
+    pub split_supported: bool,
+    pub obs_connected: bool,
+}
+
+impl Default for LiveRecordingStatus {
+    fn default() -> Self {
+        Self {
+            active: false,
+            session_id: None,
+            game_id: None,
+            game_name: None,
+            episode_number: None,
+            trigger_mode: None,
+            started_at: None,
+            elapsed_secs: 0,
+            next_split_in_secs: None,
+            current_file: None,
+            split_supported: true,
+            obs_connected: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunningProcessCandidate {
+    pub pid: u32,
+    pub name: String,
+    pub executable: String,
+    pub cmdline_hint: Option<String>,
+    pub is_proton_or_wine: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SystemDiagnosticsInfo {
+    pub version: String,
+    pub os: String,
+    pub arch: String,
+    pub data_dir: String,
+    pub logs_dir: String,
+    pub ffmpeg_available: bool,
+    pub ffprobe_available: bool,
+}

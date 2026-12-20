@@ -1,0 +1,11 @@
+[package]
+name = "seshreel-watcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+seshreel-core.workspace = true
+sysinfo.workspace = true
+tokio.workspace = true

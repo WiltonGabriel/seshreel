@@ -1,0 +1,278 @@
+package io.seshreel.mobile.ai
+
+import android.util.Base64
+import io.seshreel.mobile.domain.AiEditPlan
+import io.seshreel.mobile.domain.AiMetadata
+import io.seshreel.mobile.domain.AppConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.TimeUnit
+
+class GeminiClient {
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    private val jsonType = "application/json; charset=utf-8".toMediaType()
+
+    suspend fun testConnection(apiKey: String, model: String): Result<Long> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val start = System.currentTimeMillis()
+                val text = generateContent(
+                    apiKey = apiKey,
+                    model = model,
+                    parts = JSONArray().put(JSONObject().put("text", "Responda apenas: OK")),
+                    systemInstruction = null
+                )
+                if (text.isBlank()) throw IllegalStateException("Resposta vazia da API Gemini.")
+                System.currentTimeMillis() - start
+            }
+        }
+
+    suspend fun listModels(apiKey: String): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("$BASE_URL/models?key=$apiKey")
+                .get()
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) {
+                    throw IllegalStateException("Erro HTTP ${res.code} ao listar modelos Gemini.")
+                }
+                val root = JSONObject(body)
+                val items = root.optJSONArray("models") ?: return@runCatching emptyList()
+                val out = mutableListOf<String>()
+                for (i in 0 until items.length()) {
+                    val m = items.optJSONObject(i) ?: continue
+                    val name = m.optString("name").removePrefix("models/")
+                    val methods = m.optJSONArray("supportedGenerationMethods")
+                    var supportsGen = false
+                    if (methods != null) {
+                        for (j in 0 until methods.length()) {
+                            if (methods.optString(j) == "generateContent") supportsGen = true
+                        }
+                    }
+                    if (supportsGen && name.startsWith("gemini")) {
+                        out.add(name)
+                    }
+                }
+                out.distinct().sorted()
+            }
+        }
+    }
+
+    suspend fun generateMetadata(
+        config: AppConfig,
+        apiKey: String,
+        projectName: String,
+        epNumber: Int,
+        durationSecs: Int,
+        isShort: Boolean,
+        userContext: String?,
+        projectCustomPrompt: String?,
+        frameFiles: List<File>
+    ): Result<AiMetadata> = withContext(Dispatchers.IO) {
+        runCatching {
+            val parts = JSONArray()
+            val promptText = buildString {
+                appendLine("Projeto/Playlist: $projectName (#${String.format("%02d", epNumber)})")
+                appendLine("Duração: ${durationSecs}s | Formato: ${if (isShort) "Curto (Shorts/TikTok)" else "Longo (YouTube)"}")
+                appendLine("Total de frames anexados: ${frameFiles.size}")
+                if (!userContext.isNullOrBlank()) {
+                    appendLine("Contexto informado pelo usuário: $userContext")
+                }
+                if (!projectCustomPrompt.isNullOrBlank()) {
+                    appendLine("Instruções extras deste projeto: $projectCustomPrompt")
+                }
+            }
+            parts.put(JSONObject().put("text", promptText))
+            frameFiles.forEachIndexed { idx, file ->
+                parts.put(JSONObject().put("text", "Frame $idx:"))
+                parts.put(inlineImagePart(file))
+            }
+
+            val raw = generateContent(
+                apiKey = apiKey,
+                model = config.geminiModel,
+                parts = parts,
+                systemInstruction = config.metadataPrompt,
+                jsonMode = true
+            )
+            val fallback = "$projectName #${String.format("%02d", epNumber)}"
+            JsonParser.parseMetadata(raw, fallback)
+                ?: throw IllegalStateException("A IA não retornou um JSON válido para título/descrição.")
+        }
+    }
+
+    suspend fun generateEditPlan(
+        config: AppConfig,
+        apiKey: String,
+        durationSecs: Double,
+        isShort: Boolean,
+        userContext: String?,
+        frameFiles: List<File>
+    ): Result<AiEditPlan> = withContext(Dispatchers.IO) {
+        runCatching {
+            val parts = JSONArray()
+            parts.put(
+                JSONObject().put(
+                    "text",
+                    "Duração total: ${String.format("%.1f", durationSecs)}s | Formato: ${if (isShort) "Curto" else "Longo"}\n" +
+                        (userContext?.takeIf { it.isNotBlank() }?.let { "Contexto: $it\n" } ?: "") +
+                        "Analise os frames distribuídos ao longo do vídeo e sugira os trechos a manter."
+                )
+            )
+            frameFiles.forEachIndexed { idx, file ->
+                val approxSec = if (frameFiles.isNotEmpty()) {
+                    durationSecs * ((idx + 0.5) / frameFiles.size)
+                } else 0.0
+                parts.put(JSONObject().put("text", "Frame $idx (~${String.format("%.1f", approxSec)}s):"))
+                parts.put(inlineImagePart(file))
+            }
+            val raw = generateContent(
+                apiKey = apiKey,
+                model = config.geminiModel,
+                parts = parts,
+                systemInstruction = config.editPrompt,
+                jsonMode = true
+            )
+            JsonParser.parseEditPlan(raw)
+                ?: throw IllegalStateException("Plano de edição da IA inválido.")
+        }
+    }
+
+    suspend fun generateAiThumbnail(
+        config: AppConfig,
+        apiKey: String,
+        referenceFrame: File,
+        title: String,
+        headline: String,
+        outFile: File
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val prompt = config.thumbnailPrompt
+                .replace("{accent_color}", config.accentColorHex)
+                .replace("{headline}", headline.ifBlank { title })
+                .replace("{title}", title)
+
+            val parts = JSONArray()
+                .put(JSONObject().put("text", prompt))
+                .put(inlineImagePart(referenceFrame))
+
+            val payload = JSONObject()
+                .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
+                .put(
+                    "generationConfig",
+                    JSONObject().put("responseModalities", JSONArray().put("IMAGE"))
+                )
+
+            val url = "$BASE_URL/models/${config.geminiImageModel}:generateContent?key=$apiKey"
+            val req = Request.Builder()
+                .url(url)
+                .post(payload.toString().toRequestBody(jsonType))
+                .build()
+
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) {
+                    throw IllegalStateException("Imagem Gemini falhou (HTTP ${res.code}).")
+                }
+                val root = JSONObject(body)
+                val outParts = root.optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?: throw IllegalStateException("Resposta sem imagem.")
+                for (i in 0 until outParts.length()) {
+                    val inline = outParts.optJSONObject(i)?.optJSONObject("inlineData") ?: continue
+                    val b64 = inline.optString("data")
+                    if (b64.isNotBlank()) {
+                        val bytes = Base64.decode(b64, Base64.DEFAULT)
+                        outFile.parentFile?.mkdirs()
+                        FileOutputStream(outFile).use { it.write(bytes) }
+                        return@runCatching
+                    }
+                }
+                throw IllegalStateException("Nenhuma imagem retornada pela API.")
+            }
+        }
+    }
+
+    private fun generateContent(
+        apiKey: String,
+        model: String,
+        parts: JSONArray,
+        systemInstruction: String?,
+        jsonMode: Boolean = false
+    ): String {
+        val cleanModel = model.trim().removePrefix("models/").ifEmpty { "gemini-2.5-flash" }
+        val payload = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
+
+        if (!systemInstruction.isNullOrBlank()) {
+            payload.put(
+                "systemInstruction",
+                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
+            )
+        }
+        if (jsonMode) {
+            payload.put(
+                "generationConfig",
+                JSONObject().put("responseMimeType", "application/json")
+            )
+        }
+
+        val url = "$BASE_URL/models/$cleanModel:generateContent?key=$apiKey"
+        val req = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody(jsonType))
+            .build()
+
+        http.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                val msg = runCatching {
+                    JSONObject(body).optJSONObject("error")?.optString("message")
+                }.getOrNull().orEmpty()
+                throw IllegalStateException(
+                    "Erro Gemini HTTP ${res.code}" + if (msg.isNotBlank()) ": $msg" else ""
+                )
+            }
+            val root = JSONObject(body)
+            val text = root.optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?.optJSONObject(0)
+                ?.optString("text")
+                .orEmpty()
+            return text
+        }
+    }
+
+    private fun inlineImagePart(file: File): JSONObject {
+        val b64 = Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+        return JSONObject().put(
+            "inlineData",
+            JSONObject()
+                .put("mimeType", "image/jpeg")
+                .put("data", b64)
+        )
+    }
+
+    companion object {
+        private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+    }
+}
