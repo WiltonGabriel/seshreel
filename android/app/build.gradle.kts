@@ -84,7 +84,7 @@ dependencies {
     implementation("androidx.media3:media3-common:1.6.1")
     implementation("androidx.media3:media3-effect:1.6.1")
 
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
