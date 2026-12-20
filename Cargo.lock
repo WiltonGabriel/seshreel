@@ -4163,7 +4163,7 @@ dependencies = [
 
 [[package]]
 name = "seshreel-ai"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4177,7 +4177,7 @@ dependencies = [
 
 [[package]]
 name = "seshreel-app"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -4200,7 +4200,7 @@ dependencies = [
 
 [[package]]
 name = "seshreel-core"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "directories",
@@ -4211,7 +4211,7 @@ dependencies = [
 
 [[package]]
 name = "seshreel-db"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "chrono",
  "r2d2",
@@ -4225,7 +4225,7 @@ dependencies = [
 
 [[package]]
 name = "seshreel-desktop"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "chrono",
  "open",
@@ -4250,7 +4250,7 @@ dependencies = [
 
 [[package]]
 name = "seshreel-destination"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -4268,7 +4268,7 @@ dependencies = [
 
 [[package]]
 name = "seshreel-logging"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "chrono",
  "serde",
@@ -4284,7 +4284,7 @@ dependencies = [
 
 [[package]]
 name = "seshreel-media"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "image",
  "reqwest 0.12.28",
@@ -4297,7 +4297,7 @@ dependencies = [
 
 [[package]]
 name = "seshreel-obs"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -4310,7 +4310,7 @@ dependencies = [
 
 [[package]]
 name = "seshreel-pipeline"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4330,7 +4330,7 @@ dependencies = [
 
 [[package]]
 name = "seshreel-secrets"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "keyring",
  "serde_json",
@@ -4340,7 +4340,7 @@ dependencies = [
 
 [[package]]
 name = "seshreel-watcher"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "serde",
  "seshreel-core",
@@ -4350,7 +4350,7 @@ dependencies = [
 
 [[package]]
 name = "seshreel-web"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "axum",

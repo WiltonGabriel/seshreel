@@ -4,6 +4,29 @@ Todas as mudanças relevantes do **SeshReel** são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto adota [Semantic Versioning](https://semver.org/lang/pt-BR/) (`MAJOR.MINOR.PATCH`, com pré-releases `-alpha.N`, `-beta.N`, `-rc.N`).
 
+## [0.1.0-beta.2] - 2026-12-20
+
+### Desktop (Linux e Windows)
+- **Inicialização com o sistema (`launch_at_login`):** autostart automático via XDG (Linux) e Registro Run (Windows), com toggle em **Ajustes > Geral**.
+- **Modo sob demanda (`auto_exit_after_session`):** nova opção **Fechar automaticamente após o jogo** que aguarda a conclusão da fila de edição/envio (10s de carência) antes de encerrar o app, com aviso sobre o comando de inicialização e atalho para desativar o autostart.
+- **Wrapper `seshreel run` aprimorado:** inicia o app desktop minimizado na bandeja quando fechado (fallback headless), ignora wrappers (`reaper`, `gamemoderun`, `obs-gamecapture`) ao extrair o executável e evita duplicar `obs-gamecapture`.
+- **Comandos Steam/CLI atualizados:** seletor **Padrão / Com `gamemoderun`** em **Apps** e **Ajustes > Geral**, além de instruções para aplicativos sob demanda.
+- **Ícone unificado com o Android:** novo `icon.svg`, PNGs (`32`, `128`, `256`, `512`), `icon.ico` multi-resolução, favicon web e `ReelLogo.svelte` alinhados ao ícone do app mobile.
+- **Correções e robustez:** matching de processos Proton/Wine/Windows (truncamento de 15 chars no Linux e caminhos `\`), isolamento de áudio Linux/Windows (`pactl` por índice numérico + restauração de sinks + WASAPI), `kill_on_drop` no provedor CLI, filtro de partes `thought` do Gemini 2.5, upload YouTube em chunks de 256 KiB com privacidade estrita (`private`/`unlisted`), callback OAuth ignorando `/favicon.ico`, renderização de vídeos sem áudio, deduplicação `.mp4`/`.mkv` e recuperação de episódios interrompidos.
+- **Organização SRP em submódulos:** `repos/`, `providers/`, `watchers/`, `guards/`, `coordinator/{recording,finalize,lifecycle}`, `components/common/`, `components/games/` e `lib/i18n/`.
+
+### Android (`io.seshreel.mobile`)
+- **Singleton `SeshReelApp`** com recuperação automática de episódios interrompidos ao iniciar.
+- **`SecretVault` thread-safe** com limpeza e recuperação de chaves corrompidas.
+- **`GeminiClient` mais seguro:** chave enviada via header `x-goog-api-key` e filtro de partes `thought`.
+- **`YoutubeOAuth`/`YoutubeUploader`:** retries com recuperação `Range: bytes */totalSize` em respostas `308` e loop multi-conexão no callback OAuth ignorando `/favicon.ico`.
+- **`VideoEditor` e `VideoPipeline`:** cancelamento seguro, skip de re-encode no-op, tone-mapping HDR→SDR, limpeza de MediaStore, execução serial via `Mutex`, registro de cota de playlist e limpeza segura de temporários.
+- **Organização SRP:** repositórios divididos em `data/repo/` e pipeline dividido em `EpisodeProcessor.kt` + `EpisodePublisher.kt`.
+
+### Segurança e Infraestrutura
+- Atualização de `zip` para `9.10.0` (0 alertas abertos no Dependabot e CodeQL).
+- GitHub Actions pinadas por SHA de commit e proteção da branch `main` ativa.
+
 ## [0.1.0-beta.1] - 2026-12-20
 
 Primeira versão beta pública para **Linux**, **Windows** e **Android** sob licença **GNU AGPLv3**.
