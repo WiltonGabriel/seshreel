@@ -51,7 +51,7 @@ r2d2 = "0.8"
 r2d2_sqlite = "0.27"
 keyring = "3"
 zip = { version = "2", default-features = false, features = ["deflate"] }
-obws = "0.14"
+obws = "0.15"
 sysinfo = "0.33"
 axum = "0.8"
 tower = "0.5"
