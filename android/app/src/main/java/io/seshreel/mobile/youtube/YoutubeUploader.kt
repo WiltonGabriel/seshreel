@@ -124,11 +124,12 @@ class YoutubeUploader {
                         .header("Content-Range", "bytes $offset-$endByte/$totalSize")
                         .put(reqBody)
                         .build()
-                    http.newCall(putReq).execute().use { res ->
+                    val completedId: String? = http.newCall(putReq).execute().use { res ->
                         when (res.code) {
                             308 -> {
                                 offset += read
                                 onProgress(offset)
+                                null
                             }
                             200, 201 -> {
                                 offset = totalSize
@@ -136,13 +137,16 @@ class YoutubeUploader {
                                 val body = res.body?.string().orEmpty()
                                 val id = JSONObject(body).optString("id")
                                 if (id.isBlank()) throw IllegalStateException("Upload concluído sem videoId.")
-                                videoId = id
+                                id
                             }
                             else -> {
                                 val err = res.body?.string().orEmpty().take(180)
                                 throw IllegalStateException("Erro no envio ao YouTube (HTTP ${res.code}): $err")
                             }
                         }
+                    }
+                    if (completedId != null) {
+                        videoId = completedId
                     }
                 }
             }
