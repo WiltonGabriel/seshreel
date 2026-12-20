@@ -290,6 +290,7 @@ export interface AppConfig {
     minimize_to_tray: boolean;
     start_minimized: boolean;
     launch_at_login?: boolean;
+    auto_exit_after_session?: boolean;
   };
 }
 

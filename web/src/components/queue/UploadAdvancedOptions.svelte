@@ -2,7 +2,7 @@
   import { ImagePlus } from 'lucide-svelte';
   import { api, isTauri } from '../../lib/api';
   import type { AppConfig, UploadProcessingMode, YoutubePrivacy } from '../../lib/types';
-  import ToggleSwitch from '../ToggleSwitch.svelte';
+  import ToggleSwitch from '../common/ToggleSwitch.svelte';
 
   interface Props {
     config: AppConfig;

@@ -8,8 +8,8 @@
     LayoutGrid,
     Settings
   } from 'lucide-svelte';
-  import type { TranslationDict } from '../lib/i18n';
-  import type { AppMode, NavTab } from '../lib/types';
+  import type { TranslationDict } from '../../lib/i18n';
+  import type { AppMode, NavTab } from '../../lib/types';
 
   interface Props {
     active: NavTab;

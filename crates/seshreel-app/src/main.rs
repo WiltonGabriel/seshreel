@@ -62,8 +62,10 @@ async fn run_daemon(
     ));
     coordinator.recover_stale_sessions();
 
-    // Start passive disk guard loop.
+    // Start passive disk guard and on-demand auto-exit loops.
     let _disk_guard = coordinator.clone().spawn_disk_guard_loop();
+    let _auto_exit = coordinator.clone().spawn_auto_exit_loop();
+    let mut shutdown_rx = coordinator.subscribe_shutdown();
 
     // Start passive process watcher (zero injection).
     let (watch_tx, mut watch_rx) = mpsc::channel::<WatcherEvent>(32);
@@ -139,8 +141,21 @@ async fn run_daemon(
         let _ = open::that(&url);
     }
 
+    let auto_shutdown = async move {
+        while shutdown_rx.changed().await.is_ok() {
+            if *shutdown_rx.borrow_and_update() {
+                break;
+            }
+        }
+    };
+
     axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                _ = shutdown_signal() => {},
+                _ = auto_shutdown => {},
+            }
+        })
         .await?;
 
     tracing::info!(module = "system", "SeshReel encerrado.");

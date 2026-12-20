@@ -3,7 +3,7 @@
   import { onMount } from 'svelte';
   import { api, ApiError } from '../../lib/api';
   import type { AppConfig, YoutubeAuthStatus } from '../../lib/types';
-  import ToggleSwitch from '../ToggleSwitch.svelte';
+  import ToggleSwitch from '../common/ToggleSwitch.svelte';
   import YoutubeTutorialModal from './YoutubeTutorialModal.svelte';
 
   interface Props {

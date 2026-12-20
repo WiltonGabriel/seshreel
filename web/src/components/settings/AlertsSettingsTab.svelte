@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from '../../lib/api';
   import type { AppConfig } from '../../lib/types';
-  import ToggleSwitch from '../ToggleSwitch.svelte';
+  import ToggleSwitch from '../common/ToggleSwitch.svelte';
 
   interface Props {
     draft: AppConfig;

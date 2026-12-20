@@ -234,7 +234,8 @@ export const DEFAULT_CONFIG: AppConfig = {
     wizard_completed: false,
     minimize_to_tray: true,
     start_minimized: false,
-    launch_at_login: true
+    launch_at_login: true,
+    auto_exit_after_session: false
   }
 };
 

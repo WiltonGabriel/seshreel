@@ -1,16 +1,14 @@
-pub mod api_provider;
-pub mod cli_provider;
 pub mod edit_plan;
 pub mod image_gen;
 pub mod parser;
 pub mod prompt;
+pub mod providers;
 
-pub use api_provider::ApiAiProvider;
-pub use cli_provider::CliAiProvider;
 pub use edit_plan::{generate_edit_plan, parse_edit_plan};
 pub use image_gen::generate_ai_thumbnail;
 pub use parser::parse_ai_response;
 pub use prompt::build_user_prompt;
+pub use providers::{ApiAiProvider, CliAiProvider, api as api_provider, cli as cli_provider};
 
 use seshreel_core::{
     AiConfig, AiGenerateRequest, AiGenerateResponse, AiProvider, AiProviderKind, AppError,

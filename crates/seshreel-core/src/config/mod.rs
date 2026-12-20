@@ -87,9 +87,19 @@ mod tests {
         assert_eq!(cfg.server.port, 48765);
         assert!(cfg.obs.respect_manual_recording);
         assert!(cfg.ui.launch_at_login);
+        assert!(!cfg.ui.auto_exit_after_session);
         assert_eq!(cfg.rules.disk_guard_min_gb, 10);
         assert_eq!(cfg.rules.split_interval_mins, 60);
         assert_eq!(cfg.destination.mode, DestinationMode::Local);
         assert_eq!(cfg.ai.frame_count, 12);
+    }
+
+    #[test]
+    fn auto_exit_after_session_round_trips() {
+        let mut cfg = AppConfig::default();
+        cfg.ui.auto_exit_after_session = true;
+        let json = serde_json::to_string(&cfg).expect("serialize");
+        let parsed: AppConfig = serde_json::from_str(&json).expect("deserialize");
+        assert!(parsed.ui.auto_exit_after_session);
     }
 }

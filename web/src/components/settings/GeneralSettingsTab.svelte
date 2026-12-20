@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { Copy, Globe, Monitor, Moon, RotateCcw, Sun } from 'lucide-svelte';
+  import { AlertTriangle, Copy, Globe, Monitor, Moon, RotateCcw, Sun } from 'lucide-svelte';
   import { defaultCreatorPromptFor, defaultSystemPromptFor } from '../../lib/defaults';
   import type { LanguagePreference, ResolvedLang, TranslationDict } from '../../lib/i18n';
   import type { AppConfig, SystemDiagnosticsInfo, ThemePreference } from '../../lib/types';
-  import ToggleSwitch from '../ToggleSwitch.svelte';
+  import ToggleSwitch from '../common/ToggleSwitch.svelte';
 
   interface Props {
     draft: AppConfig;
@@ -40,6 +40,12 @@
   }: Props = $props();
 
   let copiedSteam = $state(false);
+  let steamVariant = $state<'standard' | 'gamemode'>('standard');
+  const steamCmd = $derived(
+    steamVariant === 'gamemode'
+      ? 'seshreel run --game "Nome do Jogo" -- gamemoderun %command%'
+      : 'seshreel run --game "Nome do Jogo" -- %command%'
+  );
 
   const themes = $derived<{ id: ThemePreference; label: string; icon: typeof Sun }[]>([
     { id: 'light', label: t.settings.light, icon: Sun },
@@ -71,7 +77,7 @@
   }
 
   async function copySteamCmd() {
-    await navigator.clipboard?.writeText('seshreel run --game "Nome do Jogo" -- %command%');
+    await navigator.clipboard?.writeText(steamCmd);
     copiedSteam = true;
     setTimeout(() => (copiedSteam = false), 1600);
   }
@@ -160,31 +166,85 @@
   </div>
 </div>
 
-<div class="grid gap-3 sm:grid-cols-3">
-  <div class="flex items-center justify-between gap-2 rounded-2xl p-4" style="background: var(--sr-surface-low)">
-    <span class="text-sm">Iniciar com o sistema</span>
-    <ToggleSwitch
-      checked={draft.ui.launch_at_login ?? true}
-      label="Iniciar com o sistema"
-      onChange={(v) => (draft.ui.launch_at_login = v)}
-    />
+<div class="grid gap-3">
+  <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
+    Execução e ciclo de vida
+  </span>
+  <div class="grid gap-3 sm:grid-cols-2">
+    <div class="flex items-center justify-between gap-2 rounded-2xl p-4" style="background: var(--sr-surface-low)">
+      <div class="min-w-0">
+        <span class="block text-sm">Iniciar com o sistema</span>
+        <span class="block text-[11px]" style="color: var(--sr-text-muted)">
+          Mantém o app pronto na bandeja ao ligar o PC
+        </span>
+      </div>
+      <ToggleSwitch
+        checked={draft.ui.launch_at_login ?? true}
+        label="Iniciar com o sistema"
+        onChange={(v) => (draft.ui.launch_at_login = v)}
+      />
+    </div>
+    <div class="flex items-center justify-between gap-2 rounded-2xl p-4" style="background: var(--sr-surface-low)">
+      <div class="min-w-0">
+        <span class="block text-sm">Fechar automaticamente após o jogo</span>
+        <span class="block text-[11px]" style="color: var(--sr-text-muted)">
+          Encerra sozinho após finalizar a fila de edição/envio
+        </span>
+      </div>
+      <ToggleSwitch
+        checked={draft.ui.auto_exit_after_session ?? false}
+        label="Fechar automaticamente após o jogo"
+        onChange={(v) => (draft.ui.auto_exit_after_session = v)}
+      />
+    </div>
+    <div class="flex items-center justify-between gap-2 rounded-2xl p-4" style="background: var(--sr-surface-low)">
+      <span class="text-sm">Minimizar para bandeja</span>
+      <ToggleSwitch
+        checked={draft.ui.minimize_to_tray}
+        label="Minimizar para bandeja"
+        onChange={(v) => (draft.ui.minimize_to_tray = v)}
+      />
+    </div>
+    <div class="flex items-center justify-between gap-2 rounded-2xl p-4" style="background: var(--sr-surface-low)">
+      <span class="text-sm">Iniciar minimizado</span>
+      <ToggleSwitch
+        checked={draft.ui.start_minimized}
+        label="Iniciar minimizado"
+        onChange={(v) => (draft.ui.start_minimized = v)}
+      />
+    </div>
   </div>
-  <div class="flex items-center justify-between gap-2 rounded-2xl p-4" style="background: var(--sr-surface-low)">
-    <span class="text-sm">Minimizar para bandeja</span>
-    <ToggleSwitch
-      checked={draft.ui.minimize_to_tray}
-      label="Minimizar para bandeja"
-      onChange={(v) => (draft.ui.minimize_to_tray = v)}
-    />
-  </div>
-  <div class="flex items-center justify-between gap-2 rounded-2xl p-4" style="background: var(--sr-surface-low)">
-    <span class="text-sm">Iniciar minimizado</span>
-    <ToggleSwitch
-      checked={draft.ui.start_minimized}
-      label="Iniciar minimizado"
-      onChange={(v) => (draft.ui.start_minimized = v)}
-    />
-  </div>
+
+  {#if draft.ui.auto_exit_after_session}
+    <div
+      class="flex flex-col gap-2 rounded-2xl p-4 text-xs"
+      style="background: var(--sr-warning-soft); border: 1px solid rgba(245, 158, 11, 0.35); color: var(--sr-text)"
+    >
+      <div class="flex items-start gap-2">
+        <AlertTriangle size={15} class="mt-0.5 shrink-0" style="color: var(--sr-warning)" />
+        <div class="grid gap-1 leading-relaxed">
+          <p>
+            <strong>Modo sob demanda ativo:</strong> para o SeshReel abrir sozinho ao abrir o jogo ou aplicativo, configure o comando <code>seshreel run</code> nas <strong>Opções de inicialização</strong> (Steam, Lutris, Heroic ou atalho do app).
+          </p>
+          <p style="color: var(--sr-text-muted)">
+            Ao fechar o jogo, o SeshReel aguarda terminar a edição e o envio na fila antes de fechar sozinho.
+          </p>
+        </div>
+      </div>
+      {#if draft.ui.launch_at_login ?? true}
+        <div class="flex justify-end">
+          <button
+            type="button"
+            onclick={() => (draft.ui.launch_at_login = false)}
+            class="sr-spring sr-font-display cursor-pointer rounded-full px-3.5 py-1.5 text-[11px] font-semibold"
+            style="background: var(--sr-surface-low); color: var(--sr-text); border: 1px solid var(--sr-border)"
+          >
+            Desativar início com o sistema
+          </button>
+        </div>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 {#if sysInfo && (!sysInfo.ffmpeg_available || !sysInfo.ffprobe_available)}
@@ -230,13 +290,37 @@
   </button>
 </div>
 
-<div class="flex flex-col gap-2 rounded-2xl p-5" style="background: var(--sr-surface-low); border: 1px solid var(--sr-border)">
-  <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
-    Steam (inicia o SeshReel e aplica obs-gamecapture automaticamente)
-  </span>
+<div class="flex flex-col gap-2.5 rounded-2xl p-5" style="background: var(--sr-surface-low); border: 1px solid var(--sr-border)">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
+      Steam (inicia o SeshReel e aplica obs-gamecapture automaticamente)
+    </span>
+    <div class="flex gap-1.5">
+      <button
+        type="button"
+        onclick={() => (steamVariant = 'standard')}
+        class="sr-spring sr-font-display cursor-pointer rounded-full px-3 py-1 text-[11px] font-semibold"
+        style={steamVariant === 'standard'
+          ? 'background: var(--sr-accent); color: #fff;'
+          : 'background: var(--sr-surface-high); color: var(--sr-text-muted);'}
+      >
+        Padrão
+      </button>
+      <button
+        type="button"
+        onclick={() => (steamVariant = 'gamemode')}
+        class="sr-spring sr-font-display cursor-pointer rounded-full px-3 py-1 text-[11px] font-semibold"
+        style={steamVariant === 'gamemode'
+          ? 'background: var(--sr-accent); color: #fff;'
+          : 'background: var(--sr-surface-high); color: var(--sr-text-muted);'}
+      >
+        Com gamemoderun
+      </button>
+    </div>
+  </div>
   <div class="flex flex-wrap items-center justify-between gap-3">
     <code class="sr-font-mono text-xs" style="color: var(--sr-text)">
-      seshreel run --game "Nome do Jogo" -- %command%
+      {steamCmd}
     </code>
     <button
       type="button"
@@ -249,6 +333,8 @@
     </button>
   </div>
   <span class="text-[11px]" style="color: var(--sr-text-muted)">
-    Se já usa <code>gamemoderun</code>, combine assim: <code>seshreel run --game "Path of Exile 2" -- gamemoderun %command%</code>
+    {steamVariant === 'gamemode'
+      ? 'Use esta opção somente se você já usa gamemoderun.'
+      : 'Não precisa de gamemoderun se você não usa GameMode.'}
   </span>
 </div>

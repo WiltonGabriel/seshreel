@@ -8,7 +8,7 @@
     ObsConnectionInfo,
     ObsSceneSetupResult
   } from '../../lib/types';
-  import ToggleSwitch from '../ToggleSwitch.svelte';
+  import ToggleSwitch from '../common/ToggleSwitch.svelte';
 
   interface Props {
     draft: AppConfig;

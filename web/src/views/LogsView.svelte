@@ -3,7 +3,7 @@
   import { api } from '../lib/api';
   import type { TranslationDict } from '../lib/i18n';
   import type { LogEvent, LogLevel } from '../lib/types';
-  import DiagnosticsExportMenu from '../components/DiagnosticsExportMenu.svelte';
+  import DiagnosticsExportMenu from '../components/common/DiagnosticsExportMenu.svelte';
 
   interface Props {
     logs: LogEvent[];

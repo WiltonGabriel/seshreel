@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Check, Copy, Download, Save } from 'lucide-svelte';
-  import { api } from '../lib/api';
+  import { api } from '../../lib/api';
 
   interface Props {
     label?: string;

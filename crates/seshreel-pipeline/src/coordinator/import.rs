@@ -1,4 +1,5 @@
 use super::SessionCoordinator;
+use super::lifecycle::InFlightGuard;
 use chrono::Utc;
 use seshreel_core::{
     AppError, DestinationMode, ImportVideoOptions, SessionState, TriggerMode,
@@ -104,7 +105,9 @@ impl SessionCoordinator {
         let secrets_c = self.secrets.clone();
         let data_c = self.data_dir.clone();
         let use_ai = options.use_ai;
+        let guard = InFlightGuard::acquire(&self.in_flight_tasks);
         tokio::spawn(async move {
+            let _guard = guard;
             let _ = crate::processor::process_episode(db_c, secrets_c, data_c, ep_id, use_ai).await;
         });
 

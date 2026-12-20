@@ -27,10 +27,12 @@ fi
 
 BIN_DIR="$HOME/.local/bin"
 APP_DIR="$HOME/.local/share/applications"
-ICON_DIR="$HOME/.local/share/icons/hicolor/128x128/apps"
+ICON_DIR_128="$HOME/.local/share/icons/hicolor/128x128/apps"
+ICON_DIR_256="$HOME/.local/share/icons/hicolor/256x256/apps"
+ICON_DIR_SCALABLE="$HOME/.local/share/icons/hicolor/scalable/apps"
 AUTOSTART_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
 
-mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_DIR" "$AUTOSTART_DIR"
+mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_DIR_128" "$ICON_DIR_256" "$ICON_DIR_SCALABLE" "$AUTOSTART_DIR"
 
 # Gracefully stop any running instances so binary replacement succeeds cleanly.
 # Linux truncates /proc/<pid>/comm to 15 chars (`seshreel-deskto`), so match both cmdline and truncated comm.
@@ -51,7 +53,16 @@ install -m 755 "$ROOT_DIR/target/release/seshreel" "$BIN_DIR/seshreel"
 install -m 755 "$ROOT_DIR/target/release/seshreel-desktop" "$BIN_DIR/seshreel-desktop"
 
 if [[ -f "$ROOT_DIR/crates/seshreel-desktop/icons/128x128.png" ]]; then
-  install -m 644 "$ROOT_DIR/crates/seshreel-desktop/icons/128x128.png" "$ICON_DIR/seshreel.png"
+  install -m 644 "$ROOT_DIR/crates/seshreel-desktop/icons/128x128.png" "$ICON_DIR_128/seshreel.png"
+fi
+if [[ -f "$ROOT_DIR/crates/seshreel-desktop/icons/128x128@2x.png" ]]; then
+  install -m 644 "$ROOT_DIR/crates/seshreel-desktop/icons/128x128@2x.png" "$ICON_DIR_256/seshreel.png"
+fi
+if [[ -f "$ROOT_DIR/crates/seshreel-desktop/icons/icon.svg" ]]; then
+  install -m 644 "$ROOT_DIR/crates/seshreel-desktop/icons/icon.svg" "$ICON_DIR_SCALABLE/seshreel.svg"
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 fi
 
 cat > "$APP_DIR/seshreel.desktop" <<EOF
@@ -66,7 +77,10 @@ Categories=AudioVideo;Video;Recorder;
 StartupNotify=true
 EOF
 
-cat > "$AUTOSTART_DIR/seshreel.desktop" <<EOF
+# Only seed autostart on first install (before a saved DB exists).
+# Afterwards, seshreel-desktop keeps it in sync with ui.launch_at_login.
+if [[ ! -f "$HOME/.local/share/seshreel/seshreel.db" ]]; then
+  cat > "$AUTOSTART_DIR/seshreel.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=SeshReel
@@ -78,6 +92,7 @@ Categories=AudioVideo;Video;Recorder;
 StartupNotify=false
 X-GNOME-Autostart-enabled=true
 EOF
+fi
 
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$APP_DIR" 2>/dev/null || true

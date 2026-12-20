@@ -8,7 +8,7 @@
   } from '../../lib/defaults';
   import type { ResolvedLang } from '../../lib/i18n';
   import type { AppConfig, EditingPreset, ThumbnailStyle } from '../../lib/types';
-  import ToggleSwitch from '../ToggleSwitch.svelte';
+  import ToggleSwitch from '../common/ToggleSwitch.svelte';
 
   interface Props {
     draft: AppConfig;

@@ -91,6 +91,8 @@ async fn main() {
     ));
     coordinator.recover_stale_sessions();
     let _disk_guard = coordinator.clone().spawn_disk_guard_loop();
+    let _auto_exit = coordinator.clone().spawn_auto_exit_loop();
+    let mut shutdown_rx = coordinator.subscribe_shutdown();
 
     // Passive process watcher (zero injection).
     let (watch_tx, mut watch_rx) = mpsc::channel::<WatcherEvent>(32);
@@ -249,6 +251,17 @@ async fn main() {
                         let _ = win.show();
                         let _ = win.unminimize();
                         let _ = win.set_focus();
+                    }
+                }
+            });
+
+            // Exit gracefully when on-demand auto-exit mode signals shutdown.
+            let shutdown_handle = app.handle().clone();
+            tokio::spawn(async move {
+                while shutdown_rx.changed().await.is_ok() {
+                    if *shutdown_rx.borrow_and_update() {
+                        shutdown_handle.exit(0);
+                        break;
                     }
                 }
             });

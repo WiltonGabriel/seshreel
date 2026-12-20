@@ -52,6 +52,8 @@ pub struct UiConfig {
     pub start_minimized: bool,
     #[serde(default = "default_true")]
     pub launch_at_login: bool,
+    #[serde(default)]
+    pub auto_exit_after_session: bool,
 }
 
 impl Default for UiConfig {
@@ -63,6 +65,7 @@ impl Default for UiConfig {
             minimize_to_tray: true,
             start_minimized: false,
             launch_at_login: true,
+            auto_exit_after_session: false,
         }
     }
 }

@@ -3,7 +3,7 @@
   import { formatTimer } from '../lib/api';
   import type { TranslationDict } from '../lib/i18n';
   import type { AppConfig, Episode, Game, LiveRecordingStatus, SmartPauseStatus } from '../lib/types';
-  import ReelLogo from '../components/ReelLogo.svelte';
+  import ReelLogo from '../components/common/ReelLogo.svelte';
   import VideoDropzone from '../components/queue/VideoDropzone.svelte';
 
   interface Props {

@@ -2,7 +2,7 @@
   import { ExternalLink, Loader2 } from 'lucide-svelte';
   import { api, ApiError } from '../../lib/api';
   import type { AiTestResult, AppConfig } from '../../lib/types';
-  import ToggleSwitch from '../ToggleSwitch.svelte';
+  import ToggleSwitch from '../common/ToggleSwitch.svelte';
 
   interface Props {
     draft: AppConfig;

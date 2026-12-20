@@ -13,8 +13,8 @@
     ThumbnailStyle,
     YoutubePrivacy
   } from '../lib/types';
-  import ToggleSwitch from '../components/ToggleSwitch.svelte';
-  import AddGameModal from '../components/AddGameModal.svelte';
+  import ToggleSwitch from '../components/common/ToggleSwitch.svelte';
+  import AddGameModal from '../components/games/AddGameModal.svelte';
   import SteamLaunchHint from '../components/games/SteamLaunchHint.svelte';
 
   interface Props {
@@ -448,8 +448,8 @@
             ></textarea>
           </label>
 
-          {#if appMode !== 'creator' && editKind === 'game'}
-            <SteamLaunchHint name={editName || selected.name} />
+          {#if appMode !== 'creator'}
+            <SteamLaunchHint name={editName || selected.name} appKind={editKind} />
           {/if}
 
           {#if lastMemory}

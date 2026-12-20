@@ -8,7 +8,7 @@
     defaultSystemPromptFor
   } from '../lib/defaults';
   import type { AppConfig, AppMode } from '../lib/types';
-  import ReelLogo from '../components/ReelLogo.svelte';
+  import ReelLogo from '../components/common/ReelLogo.svelte';
   import AiProviderPanel from '../components/settings/AiProviderPanel.svelte';
   import WizardStepMode from '../components/wizard/WizardStepMode.svelte';
   import WizardStepInput from '../components/wizard/WizardStepInput.svelte';

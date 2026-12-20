@@ -1,10 +1,10 @@
 <script lang="ts">
   import { AppWindow, Gamepad2, Radar, Search, X } from 'lucide-svelte';
-  import { api } from '../lib/api';
-  import type { TranslationDict } from '../lib/i18n';
-  import type { AppKind, AppMode, DestinationMode, GameInput, RunningProcessCandidate } from '../lib/types';
-  import ToggleSwitch from './ToggleSwitch.svelte';
-  import SteamLaunchHint from './games/SteamLaunchHint.svelte';
+  import { api } from '../../lib/api';
+  import type { TranslationDict } from '../../lib/i18n';
+  import type { AppKind, AppMode, DestinationMode, GameInput, RunningProcessCandidate } from '../../lib/types';
+  import ToggleSwitch from '../common/ToggleSwitch.svelte';
+  import SteamLaunchHint from './SteamLaunchHint.svelte';
 
   interface Props {
     open: boolean;
@@ -274,8 +274,8 @@
         ></textarea>
       </label>
 
-      {#if appMode !== 'creator' && appKind === 'game'}
-        <SteamLaunchHint {name} />
+      {#if appMode !== 'creator'}
+        <SteamLaunchHint {name} {appKind} />
       {/if}
     </div>
 

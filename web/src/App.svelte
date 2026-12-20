@@ -29,7 +29,7 @@
     SmartPauseStatus,
     ThemePreference
   } from './lib/types';
-  import BottomDock from './components/BottomDock.svelte';
+  import BottomDock from './components/common/BottomDock.svelte';
   import QueueView from './views/QueueView.svelte';
   import GamesView from './views/GamesView.svelte';
   import QuotaView from './views/QuotaView.svelte';

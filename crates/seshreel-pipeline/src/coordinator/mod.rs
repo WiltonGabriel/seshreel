@@ -1,10 +1,13 @@
+mod finalize;
 mod import;
+mod lifecycle;
 mod recording;
 mod storage_loop;
 mod youtube_auth;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use lifecycle::InFlightGuard;
 use seshreel_core::{
     AppError, AppMode, AppStorageStatus, DiskStatus, EpisodeState, ImportVideoOptions,
     LiveRecordingStatus, NotificationConfig, SecretStore, TriggerMode, YoutubeAuthStatus,
@@ -16,8 +19,9 @@ use seshreel_web::CoordinatorHandle;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 
 pub(crate) struct ActiveSession {
     pub session_id: String,
@@ -46,10 +50,14 @@ pub struct SessionCoordinator {
     pub(crate) obs_process: Arc<Mutex<ObsProcessManager>>,
     pub(crate) transition_lock: Arc<Mutex<()>>,
     pub(crate) storage_cache: Arc<Mutex<Option<CachedStorage>>>,
+    pub(crate) shutdown_tx: watch::Sender<bool>,
+    pub(crate) session_ended_flag: Arc<AtomicBool>,
+    pub(crate) in_flight_tasks: Arc<AtomicUsize>,
 }
 
 impl SessionCoordinator {
     pub fn new(db: Database, secrets: Arc<dyn SecretStore>, data_dir: PathBuf) -> Self {
+        let (shutdown_tx, _) = watch::channel(false);
         Self {
             db,
             secrets,
@@ -59,6 +67,9 @@ impl SessionCoordinator {
             obs_process: Arc::new(Mutex::new(ObsProcessManager::new())),
             transition_lock: Arc::new(Mutex::new(())),
             storage_cache: Arc::new(Mutex::new(None)),
+            shutdown_tx,
+            session_ended_flag: Arc::new(AtomicBool::new(false)),
+            in_flight_tasks: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -173,7 +184,9 @@ impl CoordinatorHandle for SessionCoordinator {
         let secrets_c = self.secrets.clone();
         let data_c = self.data_dir.clone();
         let ep_id = episode_id.to_string();
+        let guard = InFlightGuard::acquire(&self.in_flight_tasks);
         tokio::spawn(async move {
+            let _guard = guard;
             let _ = crate::processor::process_episode(db_c, secrets_c, data_c, ep_id, true).await;
         });
         Ok(())
@@ -184,7 +197,9 @@ impl CoordinatorHandle for SessionCoordinator {
         let secrets_c = self.secrets.clone();
         let data_c = self.data_dir.clone();
         let ep_id = episode_id.to_string();
+        let guard = InFlightGuard::acquire(&self.in_flight_tasks);
         tokio::spawn(async move {
+            let _guard = guard;
             let _ = crate::processor::process_episode(db_c, secrets_c, data_c, ep_id, false).await;
         });
         Ok(())
@@ -248,7 +263,12 @@ impl CoordinatorHandle for SessionCoordinator {
     }
 
     async fn end_cli_session(&self, game_name: &str) -> Result<(), AppError> {
-        self.stop_session_for_game(None, Some(game_name)).await
+        let res = self.stop_session_for_game(None, Some(game_name)).await;
+        // Also signal session end when no OBS recording was active (e.g. quick exit or OBS offline).
+        if self.active.lock().await.is_none() {
+            self.session_ended_flag.store(true, Ordering::Release);
+        }
+        res
     }
 
     async fn disk_status(&self) -> DiskStatus {

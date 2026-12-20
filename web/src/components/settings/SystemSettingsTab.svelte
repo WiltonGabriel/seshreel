@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { SystemDiagnosticsInfo } from '../../lib/types';
-  import DiagnosticsExportMenu from '../DiagnosticsExportMenu.svelte';
+  import DiagnosticsExportMenu from '../common/DiagnosticsExportMenu.svelte';
 
   interface Props {
     sysInfo: SystemDiagnosticsInfo | null;

@@ -1,10 +1,9 @@
-pub mod episodes_repo;
-pub mod games_repo;
-pub mod logs_repo;
-pub mod oauth_repo;
-pub mod quota_repo;
-pub mod sessions_repo;
-pub mod settings_repo;
+pub mod repos;
+
+pub use repos::{
+    episodes as episodes_repo, games as games_repo, logs as logs_repo, oauth as oauth_repo,
+    quota as quota_repo, sessions as sessions_repo, settings as settings_repo,
+};
 
 use chrono::Utc;
 use r2d2::{Pool, PooledConnection};
