@@ -114,6 +114,32 @@
 </script>
 
 <section class="anim-float-in flex flex-col gap-6">
+  <!-- Pending Start-Delay Countdown -->
+  {#if !recording.active && recording.pending_start_in_secs != null && recording.pending_game_name}
+    <div
+      class="flex flex-wrap items-center justify-between gap-4 rounded-3xl px-6 py-4"
+      style="background: var(--sr-warning-soft); border: 1px solid rgba(245, 158, 11, 0.35); color: var(--sr-text)"
+    >
+      <div class="flex flex-col gap-0.5">
+        <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-warning)">
+          Aguardando início da gravação
+        </span>
+        <span class="text-sm">
+          Iniciando gravação de <strong>{recording.pending_game_name}</strong> em
+          <strong class="sr-font-mono">{recording.pending_start_in_secs}s</strong>…
+        </span>
+      </div>
+      <button
+        type="button"
+        onclick={onStop}
+        class="sr-spring sr-font-display cursor-pointer rounded-full px-4 py-2 text-xs font-semibold"
+        style="background: var(--sr-surface-low); color: var(--sr-text); border: 1px solid var(--sr-border)"
+      >
+        Cancelar
+      </button>
+    </div>
+  {/if}
+
   <!-- Live Capture Stage (shown only while actively recording) -->
   {#if recording.active}
     <div

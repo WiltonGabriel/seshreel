@@ -18,10 +18,17 @@ use seshreel_watcher::WatcherEvent;
 use seshreel_web::CoordinatorHandle;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, oneshot, watch};
+
+pub(crate) struct PendingRecording {
+    pub game_id: i64,
+    pub game_name: String,
+    pub starts_at: DateTime<Utc>,
+    pub cancel_tx: Option<oneshot::Sender<()>>,
+}
 
 pub(crate) struct ActiveSession {
     pub session_id: String,
@@ -46,6 +53,7 @@ pub struct SessionCoordinator {
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) data_dir: PathBuf,
     pub(crate) active: Arc<Mutex<Option<ActiveSession>>>,
+    pub(crate) pending_start: Arc<Mutex<Option<PendingRecording>>>,
     pub(crate) obs_client: Arc<Mutex<Option<ObsWsClient>>>,
     pub(crate) obs_process: Arc<Mutex<ObsProcessManager>>,
     pub(crate) transition_lock: Arc<Mutex<()>>,
@@ -53,6 +61,7 @@ pub struct SessionCoordinator {
     pub(crate) shutdown_tx: watch::Sender<bool>,
     pub(crate) session_ended_flag: Arc<AtomicBool>,
     pub(crate) in_flight_tasks: Arc<AtomicUsize>,
+    pub(crate) self_weak: OnceLock<Weak<Self>>,
 }
 
 impl SessionCoordinator {
@@ -63,6 +72,7 @@ impl SessionCoordinator {
             secrets,
             data_dir,
             active: Arc::new(Mutex::new(None)),
+            pending_start: Arc::new(Mutex::new(None)),
             obs_client: Arc::new(Mutex::new(None)),
             obs_process: Arc::new(Mutex::new(ObsProcessManager::new())),
             transition_lock: Arc::new(Mutex::new(())),
@@ -70,12 +80,22 @@ impl SessionCoordinator {
             shutdown_tx,
             session_ended_flag: Arc::new(AtomicBool::new(false)),
             in_flight_tasks: Arc::new(AtomicUsize::new(0)),
+            self_weak: OnceLock::new(),
         }
     }
 
-    /// Startup crash recovery: closes leftover `recording` sessions and marks
-    /// interrupted `processing`/`uploading` episodes as failed (preserving `awaiting_review`/`paused_quota`).
+    pub fn set_self_arc(self: &Arc<Self>) {
+        let _ = self.self_weak.set(Arc::downgrade(self));
+    }
+
+    /// Startup crash recovery: restores/unloads any orphaned `seshreel_game_sink`, closes leftover
+    /// `recording` sessions, and marks interrupted `processing`/`uploading` episodes as failed
+    /// (preserving `awaiting_review`/`paused_quota`).
     pub fn recover_stale_sessions(&self) {
+        std::thread::spawn(|| {
+            seshreel_obs::cleanup_orphaned_game_sink();
+        });
+
         if let Ok(stale) = self.db.sessions().find_recording_sessions() {
             for session in stale {
                 let err = AppError::system(
@@ -125,7 +145,7 @@ impl SessionCoordinator {
         match event {
             WatcherEvent::GameStarted { game_id, game_name } => {
                 if let Err(e) = self
-                    .start_session_internal(game_id, &game_name, TriggerMode::Watcher)
+                    .schedule_or_start_session(game_id, &game_name, TriggerMode::Watcher)
                     .await
                 {
                     tracing::error!(
@@ -258,7 +278,7 @@ impl CoordinatorHandle for SessionCoordinator {
         executable: Option<&str>,
     ) -> Result<String, AppError> {
         let game = self.db.games().ensure_by_name(game_name, executable)?;
-        self.start_session_internal(game.id, &game.name, TriggerMode::CliWrapper)
+        self.schedule_or_start_session(game.id, &game.name, TriggerMode::CliWrapper)
             .await
     }
 

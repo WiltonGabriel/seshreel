@@ -1,5 +1,7 @@
 use super::SessionCoordinator;
-use seshreel_core::{Episode, EpisodeState};
+use crate::notifications::notify_event;
+use chrono::Utc;
+use seshreel_core::{Episode, EpisodeState, ObsController};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -85,6 +87,87 @@ impl SessionCoordinator {
                     }
                 } else {
                     idle_ticks = 0;
+                }
+            }
+        })
+    }
+
+    /// Watches OBS during active recording sessions so manual stops or unexpected OBS
+    /// crashes/closures are handled immediately with partial-video recovery and notification.
+    pub fn spawn_obs_watchdog_loop(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_secs(4));
+            loop {
+                ticker.tick().await;
+                let snapshot = {
+                    let guard = self.active.lock().await;
+                    guard.as_ref().map(|a| {
+                        (
+                            a.session_id.clone(),
+                            a.game_id,
+                            a.game_name.clone(),
+                            a.started_at,
+                        )
+                    })
+                };
+                let Some((_sid, game_id, game_name, started_at)) = snapshot else {
+                    continue;
+                };
+                // Give OBS a brief grace period right after StartRecord before probing status.
+                if (Utc::now() - started_at).num_seconds() < 6 {
+                    continue;
+                }
+
+                let check = {
+                    let guard = self.obs_client.lock().await;
+                    match guard.as_ref() {
+                        Some(client) => client.is_recording().await,
+                        None => continue,
+                    }
+                };
+
+                let cfg = self.db.settings().load_config().unwrap_or_default();
+                match check {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        tracing::warn!(
+                            module = "obs",
+                            error_code = "obs_stopped_externally",
+                            "OBS parou a gravação de '{}' manualmente — finalizando e salvando o vídeo gravado até agora.",
+                            game_name
+                        );
+                        notify_event(
+                            &cfg.notifications,
+                            self.secrets.as_ref(),
+                            "SeshReel — Gravação parada no OBS",
+                            &format!(
+                                "A gravação de '{game_name}' foi parada manualmente no OBS. Recuperando e salvando o vídeo gravado até agora."
+                            ),
+                            false,
+                        )
+                        .await;
+                        let _ = self.stop_session_for_game(Some(game_id), None).await;
+                    }
+                    Err(e) => {
+                        tracing::error!(
+                            module = "obs",
+                            error_code = "obs_closed_unexpectedly",
+                            "OBS foi fechado ou desconectou durante a gravação de '{}' ({}) — tentando recuperar o arquivo gravado.",
+                            game_name,
+                            e.root_cause
+                        );
+                        notify_event(
+                            &cfg.notifications,
+                            self.secrets.as_ref(),
+                            "SeshReel — OBS fechado durante gravação",
+                            &format!(
+                                "O OBS fechou ou desconectou enquanto gravava '{game_name}'. Tentando recuperar o vídeo gravado até o momento."
+                            ),
+                            true,
+                        )
+                        .await;
+                        let _ = self.stop_session_for_game(Some(game_id), None).await;
+                    }
                 }
             }
         })

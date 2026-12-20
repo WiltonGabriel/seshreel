@@ -174,6 +174,16 @@ fn restore_streams_from_seshreel_sink() {
     }
 }
 
+/// Restores any audio streams routed to `seshreel_game_sink` back to `@DEFAULT_SINK@`
+/// and unloads leftover SeshReel null-sink/loopback modules (e.g. after a crash or `kill -9`).
+pub fn cleanup_orphaned_game_sink() {
+    #[cfg(target_os = "linux")]
+    {
+        restore_streams_from_seshreel_sink();
+        cleanup_stale_seshreel_modules();
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn cleanup_stale_seshreel_modules() {
     use std::process::Command;

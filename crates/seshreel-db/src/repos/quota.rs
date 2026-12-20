@@ -80,10 +80,12 @@ mod tests {
                 editing_preset_override: None,
                 thumbnail_style_override: None,
                 youtube_privacy_override: None,
+                start_delay_secs_override: Some(30),
             })
             .expect("create game");
         assert_eq!(game.slug, "elden-ring");
         assert_eq!(game.next_episode_number, 5);
+        assert_eq!(game.start_delay_secs_override, Some(30));
 
         let same = db.games().ensure_by_name("elden ring", None).expect("ensure existing");
         assert_eq!(same.id, game.id);

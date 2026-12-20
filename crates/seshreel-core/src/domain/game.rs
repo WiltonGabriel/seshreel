@@ -48,6 +48,8 @@ pub struct Game {
     pub thumbnail_style_override: Option<ThumbnailStyle>,
     #[serde(default)]
     pub youtube_privacy_override: Option<YoutubePrivacy>,
+    #[serde(default)]
+    pub start_delay_secs_override: Option<u32>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -79,6 +81,8 @@ pub struct GameInput {
     pub thumbnail_style_override: Option<ThumbnailStyle>,
     #[serde(default)]
     pub youtube_privacy_override: Option<YoutubePrivacy>,
+    #[serde(default)]
+    pub start_delay_secs_override: Option<u32>,
 }
 
 fn default_true() -> bool {

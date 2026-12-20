@@ -4,7 +4,7 @@ pub mod obs_sources;
 pub mod routing;
 
 pub use devices::{list_audio_input_devices, parse_pactl_sources_json};
-pub use isolator::GameAudioIsolator;
+pub use isolator::{GameAudioIsolator, cleanup_orphaned_game_sink};
 pub use obs_sources::{
     ensure_scene_audio_sources, mute_global_obs_audio, restore_global_obs_audio,
     sync_microphone_to_obs,

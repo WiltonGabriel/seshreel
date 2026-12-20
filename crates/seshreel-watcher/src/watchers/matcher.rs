@@ -117,6 +117,7 @@ mod tests {
             editing_preset_override: None,
             thumbnail_style_override: None,
             youtube_privacy_override: None,
+            start_delay_secs_override: None,
             created_at: String::new(),
             updated_at: String::new(),
         }

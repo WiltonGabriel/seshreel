@@ -23,6 +23,7 @@
   let destination = $state<DestinationMode | ''>('');
   let autoPlaylist = $state(true);
   let prompt = $state('');
+  let startDelay = $state('');
   let matchCmdline = $state(true);
   let saving = $state(false);
   let error = $state<string | null>(null);
@@ -37,6 +38,7 @@
       name = '';
       executable = '';
       prompt = '';
+      startDelay = '';
       showPicker = false;
       procSearch = '';
       error = null;
@@ -106,12 +108,14 @@
         auto_playlist: autoPlaylist,
         next_episode_number: 1,
         custom_ai_prompt: prompt.trim() || null,
-        local_folder_name: null
+        local_folder_name: null,
+        start_delay_secs_override: startDelay.trim() === '' ? null : Math.max(0, Math.round(Number(startDelay) || 0))
       };
       await api.createGame(input);
       name = '';
       executable = '';
       prompt = '';
+      startDelay = '';
       autoPlaylist = true;
       showPicker = false;
       onCreated();
@@ -273,6 +277,21 @@
           style="background: var(--sr-surface); border: 1px solid var(--sr-border); color: var(--sr-text)"
         ></textarea>
       </label>
+
+      {#if appMode !== 'creator'}
+        <label class="grid gap-1.5 text-xs font-medium" style="color: var(--sr-text-muted)">
+          <span class="sr-font-display">Atraso antes de gravar (s)</span>
+          <input
+            type="number"
+            min="0"
+            max="600"
+            bind:value={startDelay}
+            placeholder="Padrão global"
+            class="sr-font-mono rounded-xl px-3.5 py-2 text-sm outline-none"
+            style="background: var(--sr-surface); border: 1px solid var(--sr-border); color: var(--sr-text)"
+          />
+        </label>
+      {/if}
 
       {#if appMode !== 'creator'}
         <SteamLaunchHint {name} {appKind} />

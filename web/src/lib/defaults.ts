@@ -150,6 +150,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     split_interval_mins: 60,
     short_tail_merge_mins: 15,
     min_session_discard_secs: 120,
+    start_delay_secs: 0,
     disk_guard_min_gb: 10,
     max_app_storage_gb: 0,
     max_app_storage_action: 'warn',

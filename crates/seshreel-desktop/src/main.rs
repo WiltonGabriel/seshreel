@@ -89,9 +89,11 @@ async fn main() {
         secrets.clone(),
         paths.data_dir.clone(),
     ));
+    coordinator.set_self_arc();
     coordinator.recover_stale_sessions();
     let _disk_guard = coordinator.clone().spawn_disk_guard_loop();
     let _auto_exit = coordinator.clone().spawn_auto_exit_loop();
+    let _obs_watchdog = coordinator.clone().spawn_obs_watchdog_loop();
     let mut shutdown_rx = coordinator.subscribe_shutdown();
 
     // Passive process watcher (zero injection).
@@ -284,6 +286,15 @@ async fn main() {
                 if minimize && has_tray {
                     api.prevent_close();
                     let _ = window.hide();
+                } else {
+                    api.prevent_close();
+                    let handle = window.app_handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(state) = handle.try_state::<DesktopState>() {
+                            let _ = state.coordinator.stop_active_recording().await;
+                        }
+                        handle.exit(0);
+                    });
                 }
             }
         })

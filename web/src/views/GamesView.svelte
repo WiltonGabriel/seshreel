@@ -46,6 +46,7 @@
   let editPresetOv = $state<string>('');
   let editThumbOv = $state<string>('');
   let editPrivacyOv = $state<string>('');
+  let editStartDelay = $state('');
 
   const pageTitle = $derived(appMode === 'creator' ? 'Projetos' : t.games.title);
 
@@ -66,6 +67,8 @@
     editPresetOv = g.editing_preset_override ?? '';
     editThumbOv = g.thumbnail_style_override ?? '';
     editPrivacyOv = g.youtube_privacy_override ?? '';
+    editStartDelay =
+      g.start_delay_secs_override != null ? String(g.start_delay_secs_override) : '';
   }
 
   $effect(() => {
@@ -116,7 +119,8 @@
         local_folder_name: game.local_folder_name,
         editing_preset_override: game.editing_preset_override ?? null,
         thumbnail_style_override: game.thumbnail_style_override ?? null,
-        youtube_privacy_override: game.youtube_privacy_override ?? null
+        youtube_privacy_override: game.youtube_privacy_override ?? null,
+        start_delay_secs_override: game.start_delay_secs_override ?? null
       });
       onRefresh();
     } catch (e) {
@@ -150,7 +154,11 @@
         local_folder_name: selected.local_folder_name,
         editing_preset_override: editPresetOv ? (editPresetOv as EditingPreset) : null,
         thumbnail_style_override: editThumbOv ? (editThumbOv as ThumbnailStyle) : null,
-        youtube_privacy_override: editPrivacyOv ? (editPrivacyOv as YoutubePrivacy) : null
+        youtube_privacy_override: editPrivacyOv ? (editPrivacyOv as YoutubePrivacy) : null,
+        start_delay_secs_override:
+          editStartDelay.trim() === ''
+            ? null
+            : Math.max(0, Math.round(Number(editStartDelay) || 0))
       });
       notice = t.common.saved;
       onRefresh();
@@ -350,6 +358,20 @@
                 class="sr-font-mono rounded-xl px-3.5 py-2.5 text-sm outline-none"
                 style="background: var(--sr-surface-low); border: 1px solid var(--sr-border); color: var(--sr-text)"
               />
+            </label>
+
+            <label class="grid gap-1.5 text-xs" style="color: var(--sr-text-muted)">
+              <span class="sr-font-display font-semibold">Atraso antes de gravar (s)</span>
+              <input
+                type="number"
+                min="0"
+                max="600"
+                bind:value={editStartDelay}
+                placeholder="Padrão global"
+                class="sr-font-mono rounded-xl px-3.5 py-2.5 text-sm outline-none"
+                style="background: var(--sr-surface-low); border: 1px solid var(--sr-border); color: var(--sr-text)"
+              />
+              <span class="text-[11px]">Deixe vazio para usar o valor global de Ajustes &gt; Gravação.</span>
             </label>
           {/if}
 

@@ -15,7 +15,7 @@ const GAME_SELECT_COLS: &str = "\
     id, name, slug, executables_json, match_cmdline, enabled,
     destination_override, youtube_playlist_id, auto_playlist, next_episode_number,
     custom_ai_prompt, local_folder_name, editing_preset_override,
-    thumbnail_style_override, youtube_privacy_override, app_kind, created_at, updated_at";
+    thumbnail_style_override, youtube_privacy_override, app_kind, start_delay_secs_override, created_at, updated_at";
 
 impl GamesRepo {
     pub fn new(db: Database) -> Self {
@@ -71,8 +71,8 @@ impl GamesRepo {
                     name, slug, executables_json, match_cmdline, enabled,
                     destination_override, auto_playlist, next_episode_number, custom_ai_prompt,
                     local_folder_name, editing_preset_override, thumbnail_style_override,
-                    youtube_privacy_override, app_kind, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                    youtube_privacy_override, app_kind, start_delay_secs_override, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
                 rusqlite::params![
                     name,
                     slug,
@@ -88,6 +88,7 @@ impl GamesRepo {
                     thumb_ov,
                     priv_ov,
                     input.app_kind.as_str(),
+                    input.start_delay_secs_override.map(i64::from),
                     now,
                     now
                 ],
@@ -132,8 +133,8 @@ impl GamesRepo {
                     next_episode_number = ?8, custom_ai_prompt = ?9,
                     local_folder_name = ?10, editing_preset_override = ?11,
                     thumbnail_style_override = ?12, youtube_privacy_override = ?13,
-                    app_kind = ?14, updated_at = ?15
-                 WHERE id = ?16",
+                    app_kind = ?14, start_delay_secs_override = ?15, updated_at = ?16
+                 WHERE id = ?17",
                 rusqlite::params![
                     name,
                     slug,
@@ -149,6 +150,7 @@ impl GamesRepo {
                     thumb_ov,
                     priv_ov,
                     input.app_kind.as_str(),
+                    input.start_delay_secs_override.map(i64::from),
                     now,
                     id
                 ],
@@ -212,6 +214,7 @@ impl GamesRepo {
             editing_preset_override: None,
             thumbnail_style_override: None,
             youtube_privacy_override: None,
+            start_delay_secs_override: None,
         };
         self.create(&input)
     }
@@ -242,6 +245,7 @@ fn map_game_row(row: &Row<'_>) -> Result<Game, rusqlite::Error> {
     let thumb_raw: Option<String> = row.get(13)?;
     let priv_raw: Option<String> = row.get(14)?;
     let kind_raw: String = row.get(15)?;
+    let start_delay_raw: Option<i64> = row.get(16)?;
 
     Ok(Game {
         id: row.get(0)?,
@@ -260,8 +264,9 @@ fn map_game_row(row: &Row<'_>) -> Result<Game, rusqlite::Error> {
         editing_preset_override: edit_raw.as_deref().and_then(EditingPreset::from_db),
         thumbnail_style_override: thumb_raw.as_deref().and_then(ThumbnailStyle::from_db),
         youtube_privacy_override: priv_raw.as_deref().and_then(YoutubePrivacy::from_db),
-        created_at: row.get(16)?,
-        updated_at: row.get(17)?,
+        start_delay_secs_override: start_delay_raw.map(|v| v.max(0) as u32),
+        created_at: row.get(17)?,
+        updated_at: row.get(18)?,
     })
 }
 

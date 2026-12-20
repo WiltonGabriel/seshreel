@@ -129,6 +129,19 @@
       />
       <span class="text-[11px] leading-snug">Espera X s após o app fechar antes de encerrar a gravação.</span>
     </label>
+
+    <label class="grid gap-1.5 text-xs" style="color: var(--sr-text-muted)">
+      <span class="sr-font-display font-semibold" style="color: var(--sr-text)">Atraso antes de gravar (s)</span>
+      <input
+        type="number"
+        min="0"
+        max="600"
+        bind:value={draft.rules.start_delay_secs}
+        class="sr-font-mono rounded-xl px-3.5 py-2.5 text-sm outline-none"
+        style="background: var(--sr-surface-low); border: 1px solid var(--sr-border); color: var(--sr-text)"
+      />
+      <span class="text-[11px] leading-snug">Útil para pular tela de login/carregamento (0 = imediato). Pode ser personalizado em cada app.</span>
+    </label>
   </div>
 
   <!-- App storage quota -->

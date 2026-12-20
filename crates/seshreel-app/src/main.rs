@@ -60,11 +60,13 @@ async fn run_daemon(
         secrets.clone(),
         paths.data_dir.clone(),
     ));
+    coordinator.set_self_arc();
     coordinator.recover_stale_sessions();
 
-    // Start passive disk guard and on-demand auto-exit loops.
+    // Start passive disk guard, on-demand auto-exit, and OBS watchdog loops.
     let _disk_guard = coordinator.clone().spawn_disk_guard_loop();
     let _auto_exit = coordinator.clone().spawn_auto_exit_loop();
+    let _obs_watchdog = coordinator.clone().spawn_obs_watchdog_loop();
     let mut shutdown_rx = coordinator.subscribe_shutdown();
 
     // Start passive process watcher (zero injection).
@@ -120,7 +122,7 @@ async fn run_daemon(
         db,
         secrets,
         logs: log_handle,
-        coordinator,
+        coordinator: coordinator.clone(),
         logs_dir: paths.logs_dir,
         focus_tx: None,
     };
@@ -158,6 +160,7 @@ async fn run_daemon(
         })
         .await?;
 
+    let _ = coordinator.stop_active_recording().await;
     tracing::info!(module = "system", "SeshReel encerrado.");
     Ok(())
 }

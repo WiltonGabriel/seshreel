@@ -69,6 +69,8 @@ export interface LiveRecordingStatus {
   current_file: string | null;
   split_supported: boolean;
   obs_connected: boolean;
+  pending_start_in_secs?: number | null;
+  pending_game_name?: string | null;
 }
 
 export interface HealthResponse {
@@ -98,6 +100,7 @@ export interface Game {
   editing_preset_override?: EditingPreset | null;
   thumbnail_style_override?: ThumbnailStyle | null;
   youtube_privacy_override?: YoutubePrivacy | null;
+  start_delay_secs_override?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -116,6 +119,7 @@ export interface GameInput {
   editing_preset_override?: EditingPreset | null;
   thumbnail_style_override?: ThumbnailStyle | null;
   youtube_privacy_override?: YoutubePrivacy | null;
+  start_delay_secs_override?: number | null;
 }
 
 export interface RunningProcessCandidate {
@@ -239,6 +243,7 @@ export interface AppConfig {
     split_interval_mins: number;
     short_tail_merge_mins: number;
     min_session_discard_secs: number;
+    start_delay_secs?: number;
     disk_guard_min_gb: number;
     max_app_storage_gb: number;
     max_app_storage_action: StorageLimitAction;

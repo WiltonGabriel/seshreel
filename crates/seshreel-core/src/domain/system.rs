@@ -45,6 +45,10 @@ pub struct LiveRecordingStatus {
     pub current_file: Option<String>,
     pub split_supported: bool,
     pub obs_connected: bool,
+    #[serde(default)]
+    pub pending_start_in_secs: Option<u64>,
+    #[serde(default)]
+    pub pending_game_name: Option<String>,
 }
 
 impl Default for LiveRecordingStatus {
@@ -62,6 +66,8 @@ impl Default for LiveRecordingStatus {
             current_file: None,
             split_supported: true,
             obs_connected: false,
+            pending_start_in_secs: None,
+            pending_game_name: None,
         }
     }
 }

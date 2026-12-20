@@ -17,6 +17,25 @@ impl SessionCoordinator {
     ) -> Result<(), AppError> {
         let _guard = self.transition_lock.lock().await;
 
+        // Cancel a pending start-delay countdown if it matches the requested game/app.
+        {
+            let mut pguard = self.pending_start.lock().await;
+            let matches_pending = pguard.as_ref().is_some_and(|p| {
+                let id_ok = expected_game_id.is_none_or(|id| p.game_id == id);
+                let name_ok =
+                    expected_game_name.is_none_or(|n| p.game_name.eq_ignore_ascii_case(n));
+                id_ok && name_ok
+            });
+            if matches_pending
+                && let Some(mut pending) = pguard.take()
+                && let Some(tx) = pending.cancel_tx.take()
+            {
+                let _ = tx.send(());
+                self.session_ended_flag.store(true, Ordering::Release);
+                return Ok(());
+            }
+        }
+
         let active = {
             let mut guard = self.active.lock().await;
             if let Some(target_id) = expected_game_id

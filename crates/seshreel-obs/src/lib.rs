@@ -5,9 +5,9 @@ pub mod scene;
 
 pub use audio::{
     DEFAULT_GAME_AUDIO_SOURCE_NAME, DEFAULT_MIC_SOURCE_NAME, GameAudioIsolator,
-    SESHREEL_MONITOR_SOURCE, SESHREEL_SINK_NAME, ensure_scene_audio_sources,
-    list_audio_input_devices, mute_global_obs_audio, restore_global_obs_audio,
-    route_game_streams_to_sink, sync_microphone_to_obs,
+    SESHREEL_MONITOR_SOURCE, SESHREEL_SINK_NAME, cleanup_orphaned_game_sink,
+    ensure_scene_audio_sources, list_audio_input_devices, mute_global_obs_audio,
+    restore_global_obs_audio, route_game_streams_to_sink, sync_microphone_to_obs,
 };
 pub use client::{ObsWsClient, supports_record_split};
 pub use process::ObsProcessManager;

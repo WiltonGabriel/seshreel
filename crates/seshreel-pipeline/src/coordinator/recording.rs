@@ -1,4 +1,4 @@
-use super::{ActiveSession, SessionCoordinator};
+use super::{ActiveSession, PendingRecording, SessionCoordinator};
 use crate::notifications::notify_event;
 use crate::segments::snapshot_video_files;
 use chrono::Utc;
@@ -10,41 +10,152 @@ use seshreel_web::SECRET_OBS_PASSWORD;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use tokio::sync::oneshot;
 
 impl SessionCoordinator {
     pub(crate) async fn build_live_status(&self) -> LiveRecordingStatus {
         let obs_connected = self.obs_client.lock().await.is_some();
         let cfg = self.db.settings().load_config().unwrap_or_default();
         let guard = self.active.lock().await;
-        match guard.as_ref() {
-            Some(a) => {
-                let elapsed = (Utc::now() - a.started_at).num_seconds().max(0) as u64;
-                let split_secs = (cfg.rules.split_interval_mins as u64) * 60;
-                let next_split = if split_secs > 0 && a.split_supported {
-                    Some(split_secs - (elapsed % split_secs))
-                } else {
-                    None
-                };
-                LiveRecordingStatus {
-                    active: true,
-                    session_id: Some(a.session_id.clone()),
-                    game_id: Some(a.game_id),
-                    game_name: Some(a.game_name.clone()),
-                    episode_number: Some(a.episode_number),
-                    trigger_mode: Some(a.trigger_mode),
-                    started_at: Some(a.started_at.to_rfc3339()),
-                    elapsed_secs: elapsed,
-                    next_split_in_secs: next_split,
-                    current_file: None,
-                    split_supported: a.split_supported,
-                    obs_connected,
+        if let Some(a) = guard.as_ref() {
+            let elapsed = (Utc::now() - a.started_at).num_seconds().max(0) as u64;
+            let split_secs = (cfg.rules.split_interval_mins as u64) * 60;
+            let next_split = if split_secs > 0 && a.split_supported {
+                Some(split_secs - (elapsed % split_secs))
+            } else {
+                None
+            };
+            return LiveRecordingStatus {
+                active: true,
+                session_id: Some(a.session_id.clone()),
+                game_id: Some(a.game_id),
+                game_name: Some(a.game_name.clone()),
+                episode_number: Some(a.episode_number),
+                trigger_mode: Some(a.trigger_mode),
+                started_at: Some(a.started_at.to_rfc3339()),
+                elapsed_secs: elapsed,
+                next_split_in_secs: next_split,
+                current_file: None,
+                split_supported: a.split_supported,
+                obs_connected,
+                pending_start_in_secs: None,
+                pending_game_name: None,
+            };
+        }
+        drop(guard);
+        let pending = self.pending_start.lock().await;
+        if let Some(p) = pending.as_ref() {
+            let remaining = (p.starts_at - Utc::now()).num_seconds().max(0) as u64;
+            return LiveRecordingStatus {
+                obs_connected,
+                pending_start_in_secs: Some(remaining),
+                pending_game_name: Some(p.game_name.clone()),
+                ..LiveRecordingStatus::default()
+            };
+        }
+        LiveRecordingStatus {
+            obs_connected,
+            ..LiveRecordingStatus::default()
+        }
+    }
+
+    /// Starts immediately when effective delay is 0 (or `TriggerMode::Manual`),
+    /// otherwise schedules a cancellable countdown to skip login/loading screens.
+    pub(crate) async fn schedule_or_start_session(
+        &self,
+        game_id: i64,
+        game_name: &str,
+        trigger_mode: TriggerMode,
+    ) -> Result<String, AppError> {
+        {
+            let active = self.active.lock().await;
+            if let Some(curr) = active.as_ref() {
+                return Ok(curr.session_id.clone());
+            }
+        }
+
+        let cfg = self.db.settings().load_config().unwrap_or_default();
+        let game_override = self
+            .db
+            .games()
+            .get(game_id)
+            .ok()
+            .flatten()
+            .and_then(|g| g.start_delay_secs_override);
+        let effective_delay = if trigger_mode == TriggerMode::Manual {
+            0
+        } else {
+            game_override.unwrap_or(cfg.rules.start_delay_secs)
+        };
+
+        // Cancel any previous pending countdown cleanly.
+        if let Some(mut prev) = self.pending_start.lock().await.take()
+            && let Some(tx) = prev.cancel_tx.take()
+        {
+            let _ = tx.send(());
+        }
+
+        if effective_delay == 0 {
+            return self
+                .start_session_internal(game_id, game_name, trigger_mode)
+                .await;
+        }
+
+        let Some(coord) = self.self_weak.get().and_then(|w| w.upgrade()) else {
+            return self
+                .start_session_internal(game_id, game_name, trigger_mode)
+                .await;
+        };
+
+        let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
+        let starts_at = Utc::now() + chrono::Duration::seconds(effective_delay as i64);
+        self.session_ended_flag.store(false, Ordering::Release);
+        *self.pending_start.lock().await = Some(PendingRecording {
+            game_id,
+            game_name: game_name.to_string(),
+            starts_at,
+            cancel_tx: Some(cancel_tx),
+        });
+
+        tracing::info!(
+            module = "obs",
+            "Aguardando {effective_delay}s antes de iniciar gravação de '{}' (pular tela de login/carregamento)...",
+            game_name
+        );
+
+        let gname = game_name.to_string();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(effective_delay as u64)) => {
+                    {
+                        let mut guard = coord.pending_start.lock().await;
+                        if guard.as_ref().is_some_and(|p| p.game_id == game_id) {
+                            guard.take();
+                        } else {
+                            return;
+                        }
+                    }
+                    if let Err(e) = coord.start_session_internal(game_id, &gname, trigger_mode).await {
+                        tracing::error!(
+                            module = %e.module,
+                            error_code = %e.code,
+                            suggested_action = %e.suggested_action,
+                            "{}",
+                            e.root_cause
+                        );
+                    }
+                }
+                _ = cancel_rx => {
+                    tracing::info!(
+                        module = "obs",
+                        "Gravação atrasada de '{}' cancelada antes de iniciar.",
+                        gname
+                    );
                 }
             }
-            None => LiveRecordingStatus {
-                obs_connected,
-                ..LiveRecordingStatus::default()
-            },
-        }
+        });
+
+        Ok("pending_delay".to_string())
     }
 
     pub(crate) async fn start_session_internal(
