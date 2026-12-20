@@ -38,7 +38,7 @@ pub async fn generate_ai_thumbnail(
         model
     };
 
-    let url = format!("{base_url}/v1beta/models/{model_name}:generateContent?key={key}");
+    let url = format!("{base_url}/v1beta/models/{model_name}:generateContent");
 
     let prompt = thumb_cfg
         .thumbnail_system_prompt
@@ -74,11 +74,18 @@ pub async fn generate_ai_thumbnail(
     });
 
     let http = Client::builder()
+        .https_only(true)
         .timeout(Duration::from_secs(90))
         .build()
         .unwrap_or_default();
 
-    let res = http.post(&url).json(&body).send().await.map_err(|e| {
+    let res = http
+        .post(&url)
+        .header("x-goog-api-key", key)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| {
         AppError::new(
             ErrorModule::Ai,
             "ai_image_network_error",

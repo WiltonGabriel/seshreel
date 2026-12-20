@@ -178,8 +178,9 @@ mod tests {
         let mut names = Vec::new();
         for i in 0..archive.len() {
             let mut file = archive.by_index(i).unwrap();
-            names.push(file.name().to_string());
-            if file.name() == "config.sanitized.json" {
+            let entry_name = file.name().expect("valid zip entry name").into_owned();
+            names.push(entry_name.clone());
+            if entry_name == "config.sanitized.json" {
                 let mut text = String::new();
                 file.read_to_string(&mut text).unwrap();
                 assert!(text.contains("obs_password"));

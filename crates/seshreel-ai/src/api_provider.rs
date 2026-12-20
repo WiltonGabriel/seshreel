@@ -22,6 +22,7 @@ pub struct ApiAiProvider {
 impl ApiAiProvider {
     pub fn new(preset: String, base_url: String, model: String, api_key: Option<String>) -> Self {
         let http = Client::builder()
+            .https_only(base_url.trim().starts_with("https://"))
             .timeout(Duration::from_secs(90))
             .build()
             .unwrap_or_default();
@@ -61,8 +62,8 @@ impl ApiAiProvider {
     ) -> Result<String, AppError> {
         let key = self.require_api_key()?;
         let url = format!(
-            "{}/v1beta/models/{}:generateContent?key={}",
-            self.base_url, self.model, key
+            "{}/v1beta/models/{}:generateContent",
+            self.base_url, self.model
         );
 
         let mut parts = vec![json!({ "text": user_prompt })];
@@ -103,7 +104,14 @@ impl ApiAiProvider {
             body["generationConfig"]["responseMimeType"] = json!("application/json");
         }
 
-        let res = self.http.post(&url).json(&body).send().await.map_err(|e| {
+        let res = self
+            .http
+            .post(&url)
+            .header("x-goog-api-key", key)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| {
             AppError::new(
                 ErrorModule::Ai,
                 "ai_network_error",
@@ -231,8 +239,14 @@ impl ApiAiProvider {
     pub async fn list_models(&self) -> Result<Vec<String>, AppError> {
         if self.is_gemini() {
             let key = self.require_api_key()?;
-            let url = format!("{}/v1beta/models?key={key}", self.base_url);
-            let res = self.http.get(&url).send().await.map_err(|e| {
+            let url = format!("{}/v1beta/models", self.base_url);
+            let res = self
+                .http
+                .get(&url)
+                .header("x-goog-api-key", key)
+                .send()
+                .await
+                .map_err(|e| {
                 AppError::new(
                     ErrorModule::Ai,
                     "ai_models_network_error",
