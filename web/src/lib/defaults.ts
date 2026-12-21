@@ -168,6 +168,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   destination: {
     mode: 'local',
     local_output_dir: null,
+    folder_layout: 'app_root',
     youtube_daily_quota_limit: 8400,
     youtube_auto_playlist: true,
     youtube_privacy: 'private',

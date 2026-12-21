@@ -6,7 +6,7 @@ pub mod studio;
 pub mod ui;
 
 pub use ai::{AiConfig, AiProviderKind, CliPreset};
-pub use destination::{DestinationConfig, DestinationMode, YoutubePrivacy};
+pub use destination::{DestinationConfig, DestinationMode, FolderLayout, YoutubePrivacy};
 pub use obs::ObsConfig;
 pub use rules::{RecordingRulesConfig, StorageLimitAction};
 pub use studio::{EditingConfig, EditingPreset, ThumbnailConfig, ThumbnailStyle, VideoFormatOverride};

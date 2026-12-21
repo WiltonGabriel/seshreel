@@ -24,6 +24,7 @@ pub fn resolve_output_dir(cfg: &AppConfig, data_dir: &Path) -> PathBuf {
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from)
+        .or_else(seshreel_core::default_videos_output_dir)
         .unwrap_or_else(|| data_dir.join("recordings"))
 }
 

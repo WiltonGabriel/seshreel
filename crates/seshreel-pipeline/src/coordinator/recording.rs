@@ -296,12 +296,50 @@ impl SessionCoordinator {
             .map(|g| g.next_episode_number)
             .unwrap_or(1);
 
-        let obs_record_dir = client
-            .record_directory()
-            .await
-            .ok()
-            .flatten()
-            .map(PathBuf::from);
+        let base_dir = crate::processor::resolve_output_dir(&cfg, &self.data_dir);
+        let target_dir = seshreel_destination::resolve_layout_dir(
+            &base_dir,
+            cfg.destination.folder_layout,
+            game_name,
+            game_record
+                .as_ref()
+                .and_then(|g| g.local_folder_name.as_deref()),
+        );
+        let obs_record_dir = if std::fs::create_dir_all(&target_dir).is_ok() {
+            match client
+                .set_record_directory(&target_dir.display().to_string())
+                .await
+            {
+                Ok(()) => {
+                    tracing::info!(
+                        module = "obs",
+                        "Pasta de gravação do OBS definida automaticamente: {}",
+                        target_dir.display()
+                    );
+                    Some(target_dir)
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        module = "obs",
+                        "Não foi possível definir a pasta de gravação no OBS ({}); usando a pasta configurada no OBS.",
+                        e.root_cause
+                    );
+                    client
+                        .record_directory()
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(PathBuf::from)
+                }
+            }
+        } else {
+            client
+                .record_directory()
+                .await
+                .ok()
+                .flatten()
+                .map(PathBuf::from)
+        };
         let pre_existing_files = snapshot_video_files(obs_record_dir.as_deref());
 
         if let Err(e) = client.start_record_for_game(game_name, &executables).await {

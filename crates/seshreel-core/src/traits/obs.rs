@@ -61,4 +61,7 @@ pub trait ObsController: Send + Sync {
     async fn record_directory(&self) -> Result<Option<String>, AppError> {
         Ok(None)
     }
+    async fn set_record_directory(&self, _dir: &str) -> Result<(), AppError> {
+        Ok(())
+    }
 }

@@ -304,6 +304,24 @@ impl ObsController for ObsWsClient {
         };
         Ok(client.config().record_directory().await.ok())
     }
+
+    async fn set_record_directory(&self, dir: &str) -> Result<(), AppError> {
+        let guard = self.client.lock().await;
+        let Some(client) = guard.as_ref() else {
+            return Err(not_connected_err());
+        };
+        client
+            .config()
+            .set_record_directory(dir)
+            .await
+            .map_err(|e| {
+                AppError::obs(
+                    "obs_set_record_dir_failed",
+                    format!("Falha ao definir pasta de gravação no OBS ('{dir}'): {e}"),
+                    "Você também pode ajustar manualmente em OBS > Configurações > Saída > Gravação > Caminho de gravação.",
+                )
+            })
+    }
 }
 
 fn not_connected_err() -> AppError {

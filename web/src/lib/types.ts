@@ -221,6 +221,8 @@ export interface ThumbnailConfig {
   thumbnail_system_prompt: string;
 }
 
+export type FolderLayout = 'app_root' | 'by_game' | 'by_game_date' | 'by_date';
+
 export interface AppConfig {
   mode: AppMode;
   server: { host: string; port: number };
@@ -262,6 +264,7 @@ export interface AppConfig {
   destination: {
     mode: DestinationMode;
     local_output_dir: string | null;
+    folder_layout?: FolderLayout;
     youtube_daily_quota_limit: number;
     youtube_auto_playlist: boolean;
     youtube_privacy: YoutubePrivacy;

@@ -136,8 +136,22 @@ impl SessionCoordinator {
             seshreel_obs::cleanup_orphaned_game_sink();
         });
 
-        let record_dirs = discover_obs_record_dirs();
+        let mut record_dirs = discover_obs_record_dirs();
         let cfg = self.db.settings().load_config().unwrap_or_default();
+        let output_base = crate::processor::resolve_output_dir(&cfg, &self.data_dir);
+        if output_base.is_dir() {
+            if !record_dirs.contains(&output_base) {
+                record_dirs.push(output_base.clone());
+            }
+            if let Ok(entries) = std::fs::read_dir(&output_base) {
+                for entry in entries.flatten() {
+                    let sub = entry.path();
+                    if sub.is_dir() && !record_dirs.contains(&sub) {
+                        record_dirs.push(sub);
+                    }
+                }
+            }
+        }
 
         if let Ok(stale) = self.db.sessions().find_recording_sessions() {
             for session in stale {

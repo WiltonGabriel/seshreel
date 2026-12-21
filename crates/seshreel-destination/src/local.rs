@@ -1,5 +1,6 @@
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use seshreel_core::{AiGenerateResponse, AppError, Game};
+use seshreel_core::{AiGenerateResponse, AppError, FolderLayout, Game};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,9 +39,32 @@ pub fn format_episode_stem(template: &str, episode_number: i64, title: &str) -> 
     sanitize_filename(&raw)
 }
 
-/// Organizes video, thumbnail, and metadata sidecars into `<base_dir>/<GameFolder>/`.
+/// Resolves the target directory according to the configured `FolderLayout`.
+pub fn resolve_layout_dir(
+    base_dir: &Path,
+    layout: FolderLayout,
+    game_name: &str,
+    local_folder_override: Option<&str>,
+) -> PathBuf {
+    let month = Utc::now().format("%Y-%m").to_string();
+    let folder_name = local_folder_override
+        .filter(|s| !s.trim().is_empty())
+        .map(sanitize_filename)
+        .unwrap_or_else(|| sanitize_filename(game_name));
+
+    match layout {
+        FolderLayout::AppRoot => base_dir.to_path_buf(),
+        FolderLayout::ByGame => base_dir.join(folder_name),
+        FolderLayout::ByGameDate => base_dir.join(folder_name).join(month),
+        FolderLayout::ByDate => base_dir.join(month),
+    }
+}
+
+/// Organizes video, thumbnail, and metadata sidecars according to `layout`.
+#[allow(clippy::too_many_arguments)]
 pub fn publish_local(
     base_dir: &Path,
+    layout: FolderLayout,
     filename_template: &str,
     game: &Game,
     episode_number: i64,
@@ -48,14 +72,12 @@ pub fn publish_local(
     thumbnail_src: Option<&Path>,
     metadata: &AiGenerateResponse,
 ) -> Result<LocalPublishResult, AppError> {
-    let folder_name = game
-        .local_folder_name
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .map(sanitize_filename)
-        .unwrap_or_else(|| sanitize_filename(&game.name));
-
-    let game_dir = base_dir.join(folder_name);
+    let game_dir = resolve_layout_dir(
+        base_dir,
+        layout,
+        &game.name,
+        game.local_folder_name.as_deref(),
+    );
     std::fs::create_dir_all(&game_dir).map_err(|e| {
         AppError::storage(
             "local_dir_failed",
@@ -195,6 +217,7 @@ mod tests {
         let out_dir = tmp.join("output");
         let res = publish_local(
             &out_dir,
+            FolderLayout::ByGame,
             "{ep:02} - {title}",
             &game,
             1,
@@ -209,5 +232,27 @@ mod tests {
         assert!(res.metadata_txt_path.exists());
         assert!(res.metadata_json_path.exists());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn resolves_all_folder_layouts() {
+        let base = Path::new("/tmp/SeshReel");
+        let month = Utc::now().format("%Y-%m").to_string();
+        assert_eq!(
+            resolve_layout_dir(base, FolderLayout::AppRoot, "PoE2", None),
+            base
+        );
+        assert_eq!(
+            resolve_layout_dir(base, FolderLayout::ByGame, "Path: Exile 2", None),
+            base.join("Path- Exile 2")
+        );
+        assert_eq!(
+            resolve_layout_dir(base, FolderLayout::ByGameDate, "PoE2", Some("Custom")),
+            base.join("Custom").join(&month)
+        );
+        assert_eq!(
+            resolve_layout_dir(base, FolderLayout::ByDate, "PoE2", None),
+            base.join(&month)
+        );
     }
 }

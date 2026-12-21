@@ -311,6 +311,15 @@
   {/if}
 </div>
 
+<div
+  class="rounded-2xl px-4 py-3 text-[11px] leading-relaxed"
+  style="background: var(--sr-surface-low); border: 1px solid var(--sr-border); color: var(--sr-text-muted)"
+>
+  <strong style="color: var(--sr-text)">Pasta de gravação:</strong> sincronizada automaticamente com
+  <strong>Ajustes &gt; Destino</strong> antes de cada gravação. Para conferir manualmente no OBS:
+  <em>Configurações → Saída → Gravação → Caminho de gravação</em>.
+</div>
+
 <div class="flex flex-wrap items-center gap-3">
   <button
     type="button"

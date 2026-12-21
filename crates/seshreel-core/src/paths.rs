@@ -1,6 +1,17 @@
 use crate::error::AppError;
-use directories::ProjectDirs;
+use directories::{ProjectDirs, UserDirs};
 use std::path::PathBuf;
+
+/// Resolves the default user-facing output folder (`<Videos>/SeshReel`).
+pub fn default_videos_output_dir() -> Option<PathBuf> {
+    if let Some(user_dirs) = UserDirs::new() {
+        if let Some(video_dir) = user_dirs.video_dir() {
+            return Some(video_dir.join("SeshReel"));
+        }
+        return Some(user_dirs.home_dir().join("Videos").join("SeshReel"));
+    }
+    None
+}
 
 /// Native cross-platform directory layout for SeshReel (XDG on Linux, AppData on Windows).
 #[derive(Debug, Clone)]

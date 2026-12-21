@@ -4,6 +4,17 @@ Todas as mudanças relevantes do **SeshReel** são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto adota [Semantic Versioning](https://semver.org/lang/pt-BR/) (`MAJOR.MINOR.PATCH`, com pré-releases `-alpha.N`, `-beta.N`, `-rc.N`).
 
+## [0.1.0-beta.3] - 2026-12-20
+
+### Desktop (Linux e Windows)
+- **Pasta padrão `<Vídeos>/SeshReel` e sincronização automática no OBS:** o SeshReel agora define automaticamente a pasta de gravação do OBS via WebSocket v5 (`SetRecordDirectory`) antes de cada gravação.
+- **4 modos de organização de pastas (`Ajustes > Destino`):** `app_root` (`Vídeos/SeshReel/`, padrão), `by_game` (`<Jogo>/`), `by_game_date` (`<Jogo>/<AAAA-MM>/`) e `by_date` (`<AAAA-MM>/`), exibindo aviso claro e preview em tempo real.
+- **Atraso antes de gravar:** temporizador configurável globalmente (**padrão: `10s`**) e individualmente por jogo/aplicativo (migração SQLite `0005`), com contagem regressiva ao vivo e botão **Cancelar** na Fila.
+- **Watchdog do OBS e recuperação automática:** detecta parada manual ou fechamento inesperado do OBS durante a gravação (recuperando o vídeo parcial), testa OBS fechado como aviso calmo (`obs_not_running`) e recupera automaticamente gravações órfãs no boot (`recovery.rs`).
+- **Legendas automáticas por IA (opcional):** nova opção em **Ajustes > Estúdio** logo abaixo de **Tarja inferior**, com aviso de consumo maior de API/tempo de renderização, transcrição em JSON/SRT e queima no vídeo via FFmpeg (`libass`) adaptada para 16:9 e Shorts.
+- **Execução desacoplada no Linux:** `install-local.sh` agora inicia o app em unidade independente `systemd-run --user` (`seshreel-desktop.service`), evitando encerramento quando o terminal fecha.
+- **Estabilidade:** deduplicação de eventos simultâneos (`seshreel run` + `watcher`) para não reiniciar o temporizador de atraso e limpeza de `seshreel_game_sink` órfão no boot.
+
 ## [0.1.0-beta.2] - 2026-12-20
 
 ### Desktop (Linux e Windows)

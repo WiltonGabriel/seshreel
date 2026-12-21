@@ -11,10 +11,10 @@ pub use config::{
     DEFAULT_CREATOR_SYSTEM_PROMPT_PT, DEFAULT_EDIT_SYSTEM_PROMPT_EN,
     DEFAULT_EDIT_SYSTEM_PROMPT_PT, DEFAULT_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT_EN,
     DEFAULT_THUMBNAIL_SYSTEM_PROMPT_EN, DEFAULT_THUMBNAIL_SYSTEM_PROMPT_PT, DestinationConfig,
-    DestinationMode, EditingConfig, EditingPreset, LanguagePreference, NotificationConfig,
-    ObsConfig, RecordingRulesConfig, SanitizedConfig, ServerConfig, StorageLimitAction,
-    ThemePreference, ThumbnailConfig, ThumbnailStyle, UiConfig, VideoFormatOverride,
-    YoutubePrivacy,
+    DestinationMode, EditingConfig, EditingPreset, FolderLayout, LanguagePreference,
+    NotificationConfig, ObsConfig, RecordingRulesConfig, SanitizedConfig, ServerConfig,
+    StorageLimitAction, ThemePreference, ThumbnailConfig, ThumbnailStyle, UiConfig,
+    VideoFormatOverride, YoutubePrivacy,
 };
 pub use domain::{
     AppKind, AppStorageStatus, DailyQuotaSummary, DiskStatus, Episode, EpisodeMemory,
@@ -24,7 +24,7 @@ pub use domain::{
     UploadProcessingMode, YoutubeAuthStatus,
 };
 pub use error::{AppError, ErrorModule, ErrorPayload};
-pub use paths::AppPaths;
+pub use paths::{AppPaths, default_videos_output_dir};
 pub use slug::slugify;
 pub use traits::{
     AiChapter, AiEditPlan, AiEditPlanRequest, AiEditSegment, AiGenerateRequest,

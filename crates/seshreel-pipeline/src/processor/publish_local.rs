@@ -21,6 +21,7 @@ pub(crate) async fn finalize_local_publish(
     size_bytes: i64,
 ) -> Result<(), AppError> {
     let out_dir = resolve_output_dir(cfg, data_dir);
+    let layout = cfg.destination.folder_layout;
     let tmpl = cfg.destination.local_filename_template.clone();
     let game_c = game.clone();
     let video_c = video_path.to_path_buf();
@@ -30,6 +31,7 @@ pub(crate) async fn finalize_local_publish(
     let published = tokio::task::spawn_blocking(move || {
         publish_local(
             &out_dir,
+            layout,
             &tmpl,
             &game_c,
             episode_number,
