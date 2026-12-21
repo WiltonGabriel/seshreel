@@ -7,6 +7,7 @@
   import type { AppConfig, SystemDiagnosticsInfo, ThemePreference } from '../lib/types';
   import AiProviderPanel from '../components/settings/AiProviderPanel.svelte';
   import AlertsSettingsTab from '../components/settings/AlertsSettingsTab.svelte';
+  import ConfirmButton from '../components/common/ConfirmButton.svelte';
   import DestinationSettingsTab from '../components/settings/DestinationSettingsTab.svelte';
   import GeneralSettingsTab from '../components/settings/GeneralSettingsTab.svelte';
   import ObsSettingsTab from '../components/settings/ObsSettingsTab.svelte';
@@ -264,6 +265,7 @@
         bind:launchArgsText
         {secretsConfigured}
         {resolvedLang}
+        {sysInfo}
       />
 
     {:else if activeTab === 'Gravação'}
@@ -280,14 +282,15 @@
           <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
             {t.settings.systemPrompt} (Metadados)
           </span>
-          <button
-            type="button"
-            onclick={() => (draft.ai.system_prompt = defaultSystemPromptFor(resolvedLang))}
+          <ConfirmButton
+            label={t.common.resetDefault}
+            confirmLabel="Restaurar?"
+            danger={false}
+            onConfirm={() => {
+              draft.ai.system_prompt = defaultSystemPromptFor(resolvedLang);
+            }}
             class="sr-spring sr-font-display cursor-pointer rounded-full px-3 py-1 text-[11px] font-semibold"
-            style="background: var(--sr-surface-high); color: var(--sr-text)"
-          >
-            {t.common.resetDefault}
-          </button>
+          />
         </div>
         <textarea
           bind:value={draft.ai.system_prompt}

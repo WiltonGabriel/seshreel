@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import { api, ApiError } from '../../lib/api';
   import type { AppConfig, YoutubeAuthStatus } from '../../lib/types';
+  import ConfirmButton from '../common/ConfirmButton.svelte';
   import ToggleSwitch from '../common/ToggleSwitch.svelte';
   import YoutubeTutorialModal from './YoutubeTutorialModal.svelte';
 
@@ -130,15 +131,15 @@
       </button>
 
       {#if status.connected}
-        <button
-          type="button"
-          onclick={handleDisconnect}
-          class="sr-spring sr-font-display flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold"
-          style="background: var(--sr-surface-high); color: var(--sr-text)"
+        <ConfirmButton
+          label="Desconectar"
+          confirmLabel="Desconectar?"
+          onConfirm={handleDisconnect}
         >
-          <LogOut size={13} />
-          Desconectar
-        </button>
+          {#snippet icon()}
+            <LogOut size={13} />
+          {/snippet}
+        </ConfirmButton>
       {:else if status.configured}
         <button
           type="button"

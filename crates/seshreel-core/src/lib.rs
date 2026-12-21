@@ -19,9 +19,9 @@ pub use config::{
 pub use domain::{
     AppKind, AppStorageStatus, DailyQuotaSummary, DiskStatus, Episode, EpisodeMemory,
     EpisodeProcessingOverrides, EpisodeState, Game, GameInput, ImportVideoOptions,
-    LiveRecordingStatus, LogEvent, LogFilter, LogLevel, RunningProcessCandidate, Segment,
-    SegmentStatus, Session, SessionState, SystemDiagnosticsInfo, TriggerMode,
-    UploadProcessingMode, YoutubeAuthStatus,
+    LiveRecordingStatus, LogEvent, LogFilter, LogLevel, RecoverableRecording,
+    RunningProcessCandidate, Segment, SegmentStatus, Session, SessionState, SystemDiagnosticsInfo,
+    TestRecordingResult, TriggerMode, UploadProcessingMode, YoutubeAuthStatus,
 };
 pub use error::{AppError, ErrorModule, ErrorPayload};
 pub use paths::{AppPaths, default_videos_output_dir};

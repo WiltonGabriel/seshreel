@@ -5,6 +5,7 @@ import type {
   ObsConnectionInfo,
   ObsSceneSetupResult,
   SaveSettingsSecrets,
+  TestRecordingResult,
   YoutubeAuthStatus
 } from '../types';
 import { httpRequest, isTauri, tauriCall } from './transport';
@@ -41,6 +42,13 @@ export const settingsApi = {
       : httpRequest<ObsConnectionInfo>('/api/settings/test-obs', {
           method: 'POST',
           body: JSON.stringify({ host, port, password: password || null, silent })
+        }),
+
+  testObsRecording: () =>
+    isTauri()
+      ? tauriCall<TestRecordingResult>('test_obs_recording')
+      : httpRequest<TestRecordingResult>('/api/settings/test-obs-recording', {
+          method: 'POST'
         }),
 
   testAi: (config: AppConfig['ai'], apiKey?: string) =>

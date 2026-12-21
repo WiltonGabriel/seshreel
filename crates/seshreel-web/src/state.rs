@@ -3,8 +3,8 @@ use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use seshreel_core::{
-    AppError, AppStorageStatus, DiskStatus, ImportVideoOptions, LiveRecordingStatus, SecretStore,
-    YoutubeAuthStatus,
+    AppError, AppStorageStatus, DiskStatus, ImportVideoOptions, LiveRecordingStatus,
+    RecoverableRecording, SecretStore, TestRecordingResult, YoutubeAuthStatus,
 };
 use seshreel_db::Database;
 use seshreel_logging::LogHandle;
@@ -110,6 +110,16 @@ pub trait CoordinatorHandle: Send + Sync {
     }
     async fn disconnect_youtube(&self) -> Result<(), AppError> {
         Ok(())
+    }
+    async fn test_obs_recording(&self) -> Result<TestRecordingResult, AppError> {
+        Err(AppError::obs(
+            "obs_test_unavailable",
+            "Serviço de teste de gravação não conectado",
+            "Reinicie o SeshReel.",
+        ))
+    }
+    async fn scan_recoverable_recordings(&self) -> Result<Vec<RecoverableRecording>, AppError> {
+        Ok(Vec::new())
     }
 }
 

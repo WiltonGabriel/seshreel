@@ -3,6 +3,7 @@
   import { api, formatGb } from '../lib/api';
   import type { TranslationDict } from '../lib/i18n';
   import type { AppConfig, AppStorageStatus, DailyQuotaSummary, DiskStatus } from '../lib/types';
+  import ConfirmButton from '../components/common/ConfirmButton.svelte';
 
   interface Props {
     quota: DailyQuotaSummary | null;
@@ -33,6 +34,8 @@
   const usedGb = $derived(disk ? Math.max(0, totalGb - disk.free_gb) : 0);
   const usedPct = $derived(totalGb > 0 ? Math.min(100, Math.round((usedGb / totalGb) * 100)) : 0);
   const guardPct = $derived(totalGb > 0 ? Math.min(100, Math.round((config.rules.disk_guard_min_gb / totalGb) * 100)) : 0);
+  const usableGb = $derived(disk ? Math.max(0, disk.free_gb - config.rules.disk_guard_min_gb) : 0);
+  const estHours1440p = $derived(Math.floor(usableGb / 2.8));
 
   const appPct = $derived(appStorage && appStorage.max_gb > 0 ? Math.min(100, Math.round(appStorage.usage_pct)) : 0);
 
@@ -153,14 +156,20 @@
         </div>
       </div>
 
-      <div class="mt-5 grid grid-cols-2 gap-2">
+      <div class="mt-5 grid grid-cols-3 gap-2">
         <div class="rounded-2xl p-2.5" style="background: var(--sr-surface-low)">
           <span class="block text-[10px]" style="color: var(--sr-text-muted)">Mínimo livre</span>
-          <span class="sr-font-mono text-lg font-semibold">{config.rules.disk_guard_min_gb} GB</span>
+          <span class="sr-font-mono text-base font-semibold">{config.rules.disk_guard_min_gb} GB</span>
+        </div>
+        <div class="rounded-2xl p-2.5" style="background: var(--sr-surface-low)">
+          <span class="block text-[10px]" style="color: var(--sr-text-muted)">Autonomia</span>
+          <span class="sr-font-mono text-base font-semibold" title="Estimativa aproximada em 1440p60 (~2,8 GB/h)">
+            {disk ? `~${estHours1440p}h` : '--'}
+          </span>
         </div>
         <div class="rounded-2xl p-2.5" style="background: var(--sr-surface-low)">
           <span class="block text-[10px]" style="color: var(--sr-text-muted)">Total</span>
-          <span class="sr-font-mono text-lg font-semibold">{totalGb > 0 ? formatGb(totalGb) : '--'}</span>
+          <span class="sr-font-mono text-base font-semibold">{totalGb > 0 ? formatGb(totalGb) : '--'}</span>
         </div>
       </div>
     </div>
@@ -205,15 +214,13 @@
       </div>
 
       <div class="mt-5 flex flex-col gap-2">
-        <button
-          type="button"
-          onclick={handleCleanup}
+        <ConfirmButton
+          label={cleaning ? 'Limpando…' : 'Limpar arquivos já enviados'}
+          confirmLabel="Apagar arquivos?"
           disabled={cleaning}
-          class="sr-spring sr-font-display w-full cursor-pointer rounded-full px-4 py-2 text-xs font-semibold"
-          style="background: var(--sr-surface-high); color: var(--sr-text)"
-        >
-          {cleaning ? 'Limpando…' : 'Limpar arquivos já enviados'}
-        </button>
+          onConfirm={handleCleanup}
+          class="sr-spring sr-font-display w-full cursor-pointer justify-center rounded-full px-4 py-2 text-xs font-semibold"
+        />
         {#if cleanupMsg}
           <span class="text-[11px] text-center" style="color: var(--sr-text-muted)">{cleanupMsg}</span>
         {/if}

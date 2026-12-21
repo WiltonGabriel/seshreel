@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use seshreel_ai::build_provider;
 use seshreel_core::{
     AiConfig, AiTestResult, AppConfig, AudioDeviceInfo, ErrorPayload, NotificationConfig,
-    ObsConfig, ObsConnectionInfo, ObsSceneSetupResult, SanitizedConfig,
+    ObsConfig, ObsConnectionInfo, ObsSceneSetupResult, SanitizedConfig, TestRecordingResult,
 };
 use seshreel_obs::{
     ObsWsClient, ensure_game_capture_scene, list_audio_input_devices, sync_microphone_to_obs,
@@ -209,4 +209,15 @@ pub async fn test_notification(
         .await
         .map_err(err_payload)?;
     Ok(json!({ "message": message }))
+}
+
+#[tauri::command]
+pub async fn test_obs_recording(
+    state: State<'_, DesktopState>,
+) -> Result<TestRecordingResult, ErrorPayload> {
+    state
+        .coordinator
+        .test_obs_recording()
+        .await
+        .map_err(err_payload)
 }

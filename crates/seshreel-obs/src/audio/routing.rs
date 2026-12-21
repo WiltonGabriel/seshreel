@@ -107,6 +107,119 @@ pub(crate) fn find_sink_index(sink_name: &str) -> Option<u64> {
     None
 }
 
+/// Resolves the numeric PulseAudio/PipeWire source index for a source name via `pactl list short sources`.
+#[cfg(target_os = "linux")]
+pub(crate) fn find_source_index(source_name: &str) -> Option<u64> {
+    let out = std::process::Command::new("pactl")
+        .args(["list", "short", "sources"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        let mut cols = line.split('\t');
+        let idx = cols.next()?.trim().parse::<u64>().ok()?;
+        let name = cols.next()?.trim();
+        if name == source_name {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+/// Checks `pactl -f json list source-outputs` output to verify OBS (and NOT our own
+/// `module-loopback`) is actively reading from `monitor_source_idx`.
+pub fn parse_obs_source_output_attached(json_bytes: &[u8], monitor_source_idx: u64) -> bool {
+    let Ok(serde_json::Value::Array(outputs)) = serde_json::from_slice(json_bytes) else {
+        return false;
+    };
+    outputs.iter().any(|so| {
+        if so.get("source").and_then(|v| v.as_u64()) != Some(monitor_source_idx) {
+            return false;
+        }
+        let props = so.get("properties");
+        let get_prop = |key: &str| {
+            props
+                .and_then(|p| p.get(key))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase()
+        };
+        let app = get_prop("application.name");
+        let bin = get_prop("application.process.binary");
+        let media = get_prop("media.name");
+        let owner = get_prop("module.name");
+        if owner.contains("loopback")
+            || app.contains("loopback")
+            || media.contains("loopback")
+        {
+            return false;
+        }
+        app.contains("obs")
+            || bin.contains("obs")
+            || media.contains("obs")
+            || app.contains("seshreel")
+            || media.contains("seshreel")
+    })
+}
+
+/// Returns `true` when OBS is actively capturing `seshreel_game_sink.monitor` on Linux.
+#[cfg(target_os = "linux")]
+pub fn is_obs_capturing_seshreel_sink() -> bool {
+    use super::SESHREEL_MONITOR_SOURCE;
+    let Some(source_idx) = find_source_index(SESHREEL_MONITOR_SOURCE) else {
+        return false;
+    };
+    let Ok(out) = std::process::Command::new("pactl")
+        .args(["-f", "json", "list", "source-outputs"])
+        .output()
+    else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    parse_obs_source_output_attached(&out.stdout, source_idx)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn is_obs_capturing_seshreel_sink() -> bool {
+    true
+}
+
+/// Returns how many active audio playback streams are currently routed into `seshreel_game_sink`.
+#[cfg(target_os = "linux")]
+pub fn count_streams_on_seshreel_sink() -> usize {
+    let Some(sink_idx) = find_sink_index(SESHREEL_SINK_NAME) else {
+        return 0;
+    };
+    let Ok(out) = std::process::Command::new("pactl")
+        .args(["-f", "json", "list", "sink-inputs"])
+        .output()
+    else {
+        return 0;
+    };
+    if !out.status.success() {
+        return 0;
+    }
+    let Ok(serde_json::Value::Array(inputs)) =
+        serde_json::from_slice::<serde_json::Value>(&out.stdout)
+    else {
+        return 0;
+    };
+    inputs
+        .iter()
+        .filter(|si| si.get("sink").and_then(|v| v.as_u64()) == Some(sink_idx))
+        .count()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn count_streams_on_seshreel_sink() -> usize {
+    0
+}
+
 /// Moves matching active game audio streams into `seshreel_game_sink` on Linux.
 #[cfg(target_os = "linux")]
 pub fn route_game_streams_to_sink(game_name: &str, executables: &[String]) -> usize {
@@ -215,5 +328,44 @@ mod tests {
             "Sample Game",
             &exes
         ));
+    }
+
+    #[test]
+    fn detects_obs_source_output_and_ignores_loopback() {
+        let only_loopback = br#"[
+            {
+                "index": 10,
+                "source": 42,
+                "properties": {
+                    "application.name": "PipeWire loopback",
+                    "module.name": "module-loopback",
+                    "media.name": "Loopback from SeshReel_Game_Audio"
+                }
+            }
+        ]"#;
+        assert!(!parse_obs_source_output_attached(only_loopback, 42));
+
+        let with_obs = br#"[
+            {
+                "index": 10,
+                "source": 42,
+                "properties": {
+                    "application.name": "PipeWire loopback",
+                    "module.name": "module-loopback",
+                    "media.name": "Loopback from SeshReel_Game_Audio"
+                }
+            },
+            {
+                "index": 11,
+                "source": 42,
+                "properties": {
+                    "application.name": "OBS",
+                    "application.process.binary": "obs",
+                    "media.name": "SeshReel Audio"
+                }
+            }
+        ]"#;
+        assert!(parse_obs_source_output_attached(with_obs, 42));
+        assert!(!parse_obs_source_output_attached(with_obs, 99));
     }
 }

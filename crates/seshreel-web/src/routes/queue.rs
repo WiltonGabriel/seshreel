@@ -106,3 +106,10 @@ pub async fn get_quota(State(state): State<WebState>) -> Response {
         Err(e) => app_error_response(e),
     }
 }
+
+pub async fn scan_recoverable_recordings(State(state): State<WebState>) -> Response {
+    match state.coordinator.scan_recoverable_recordings().await {
+        Ok(items) => (StatusCode::OK, Json(items)).into_response(),
+        Err(e) => app_error_response(e),
+    }
+}

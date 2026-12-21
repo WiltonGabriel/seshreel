@@ -25,6 +25,14 @@
       draft.rules.min_session_discard_secs >= (draft.editing?.short_max_duration_secs ?? 180)
   );
 
+  const inboxConflictsOutput = $derived.by(() => {
+    const inbox = (draft.rules.inbox_dir ?? '').trim().replace(/[\\/]+$/, '').toLowerCase();
+    if (!inbox) return false;
+    const out = (draft.destination.local_output_dir ?? '').trim().replace(/[\\/]+$/, '').toLowerCase();
+    if (out && inbox === out) return true;
+    return inbox.endsWith('/seshreel') || inbox.endsWith('\\seshreel');
+  });
+
   async function pickInbox() {
     const dir = await api.pickDirectory();
     if (dir) draft.rules.inbox_dir = dir;
@@ -232,6 +240,11 @@
         Escolher
       </button>
     </div>
+    {#if inboxConflictsOutput}
+      <span class="text-[11px] font-semibold" style="color: var(--sr-warning)">
+        Atenção: escolha uma pasta diferente da pasta de gravação do OBS/SeshReel para evitar importar vídeos em andamento.
+      </span>
+    {/if}
   </div>
 
   <div class="grid gap-3 sm:grid-cols-2">

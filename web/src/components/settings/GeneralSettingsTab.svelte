@@ -3,6 +3,7 @@
   import { defaultCreatorPromptFor, defaultSystemPromptFor } from '../../lib/defaults';
   import type { LanguagePreference, ResolvedLang, TranslationDict } from '../../lib/i18n';
   import type { AppConfig, SystemDiagnosticsInfo, ThemePreference } from '../../lib/types';
+  import ConfirmButton from '../common/ConfirmButton.svelte';
   import ToggleSwitch from '../common/ToggleSwitch.svelte';
 
   interface Props {
@@ -279,15 +280,17 @@
       {draft.ui.wizard_completed ? 'Concluído' : 'Pendente'}
     </span>
   </div>
-  <button
-    type="button"
-    onclick={onOpenWizard}
+  <ConfirmButton
+    label="Refazer Setup"
+    confirmLabel="Abrir setup?"
+    danger={false}
+    onConfirm={onOpenWizard}
     class="sr-spring sr-font-display flex cursor-pointer items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold"
-    style="background: var(--sr-surface-high); color: var(--sr-text)"
   >
-    <RotateCcw size={13} />
-    <span>Refazer Setup</span>
-  </button>
+    {#snippet icon()}
+      <RotateCcw size={13} />
+    {/snippet}
+  </ConfirmButton>
 </div>
 
 <div class="flex flex-col gap-2.5 rounded-2xl p-5" style="background: var(--sr-surface-low); border: 1px solid var(--sr-border)">

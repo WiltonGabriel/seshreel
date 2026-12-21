@@ -36,6 +36,38 @@ impl ObsWsClient {
         }
     }
 
+    /// Pre-creates `seshreel_game_sink` before launching OBS so OBS never binds `pulse-input`
+    /// to a missing monitor source during startup.
+    pub async fn prepare_audio_isolation(&self) -> Result<bool, AppError> {
+        let game_only = self.config.audio_mode.trim().eq_ignore_ascii_case("game_only");
+        if !game_only {
+            return Ok(false);
+        }
+        let active = self.audio_isolator.lock().await.activate()?;
+        if active {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        Ok(active)
+    }
+
+    /// Re-creates `SeshReel Audio` in the active OBS scene to re-bind `pulse-input` cleanly.
+    pub async fn repair_isolated_audio_source(
+        &self,
+        executables: &[String],
+    ) -> Result<(), AppError> {
+        let guard = self.client.lock().await;
+        let client = guard.as_ref().ok_or_else(not_connected_err)?;
+        let scene = self
+            .config
+            .capture_scene
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DEFAULT_SCENE_NAME);
+        let _ = ensure_scene_audio_sources(client, scene, &self.config, executables, true).await?;
+        Ok(())
+    }
+
     /// One-shot connection test used by the UI Wizard and Settings screens.
     pub async fn test_connection(
         config: &ObsConfig,
@@ -178,7 +210,7 @@ impl ObsController for ObsWsClient {
                 Err(e) => {
                     tracing::warn!(
                         module = "obs",
-                        "Isolamento de áudio do jogo indisponível ({}); mantendo áudio padrão.",
+                        "Isolamento de áudio do jogo indisponível: {}",
                         e.root_cause
                     );
                     false
@@ -187,6 +219,26 @@ impl ObsController for ObsWsClient {
         } else {
             false
         };
+
+        // Privacy first: NEVER silently fall back to full desktop audio on Linux when game_only fails.
+        if game_only
+            && cfg!(target_os = "linux")
+            && !isolated_active
+            && !self.config.fallback_to_desktop_audio
+        {
+            return Err(AppError::obs(
+                "obs_audio_isolation_failed",
+                "Isolamento de áudio 'Só o jogo' falhou e o fallback para áudio do desktop está desativado por privacidade.",
+                "Verifique se o PipeWire/PulseAudio (pactl) está ativo, ou habilite o fallback opcional em Ajustes > OBS.",
+            ));
+        }
+
+        if game_only && !isolated_active && self.config.fallback_to_desktop_audio {
+            tracing::warn!(
+                module = "obs",
+                "Isolamento de áudio falhou; usando áudio do desktop conforme opção explícita em Ajustes > OBS."
+            );
+        }
 
         let guard = self.client.lock().await;
         let client = guard.as_ref().ok_or_else(not_connected_err)?;

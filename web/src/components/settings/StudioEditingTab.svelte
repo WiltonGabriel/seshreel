@@ -8,6 +8,7 @@
   } from '../../lib/defaults';
   import type { ResolvedLang } from '../../lib/i18n';
   import type { AppConfig, EditingPreset, ThumbnailStyle } from '../../lib/types';
+  import ConfirmButton from '../common/ConfirmButton.svelte';
   import ToggleSwitch from '../common/ToggleSwitch.svelte';
 
   interface Props {
@@ -212,14 +213,15 @@
           Marca d'água no vídeo (PNG): <span class="sr-font-mono opacity-75">{draft.editing.watermark_path || 'Nenhuma'}</span>
         </span>
         {#if draft.editing.watermark_path}
-          <button
-            type="button"
-            onclick={() => (draft.editing.watermark_path = null)}
+          <ConfirmButton
+            label="Limpar"
+            confirmLabel="Remover?"
+            onConfirm={() => {
+              draft.editing.watermark_path = null;
+            }}
             class="sr-spring cursor-pointer rounded-full px-3 py-1.5 text-xs font-semibold"
             style="background: var(--sr-error-soft); color: var(--sr-error)"
-          >
-            Limpar
-          </button>
+          />
         {/if}
         <button
           type="button"
@@ -311,14 +313,15 @@
         <span class="sr-font-display text-xs font-semibold" style="color: var(--sr-text-muted)">
           System Prompt — Edição de Vídeo (IA)
         </span>
-        <button
-          type="button"
-          onclick={() => (draft.editing.edit_system_prompt = defaultEditPromptFor(resolvedLang))}
+        <ConfirmButton
+          label="Restaurar padrão"
+          confirmLabel="Restaurar?"
+          danger={false}
+          onConfirm={() => {
+            draft.editing.edit_system_prompt = defaultEditPromptFor(resolvedLang);
+          }}
           class="sr-spring cursor-pointer rounded-full px-3 py-1 text-[11px] font-semibold"
-          style="background: var(--sr-surface-high); color: var(--sr-text)"
-        >
-          Restaurar padrão
-        </button>
+        />
       </div>
       <textarea
         bind:value={draft.editing.edit_system_prompt}
@@ -430,14 +433,15 @@
             Logo na capa (PNG): <span class="sr-font-mono opacity-75">{draft.thumbnail.logo_path || 'Nenhum'}</span>
           </span>
           {#if draft.thumbnail.logo_path}
-            <button
-              type="button"
-              onclick={() => (draft.thumbnail.logo_path = null)}
+            <ConfirmButton
+              label="Limpar"
+              confirmLabel="Remover?"
+              onConfirm={() => {
+                draft.thumbnail.logo_path = null;
+              }}
               class="sr-spring cursor-pointer rounded-full px-3 py-1 text-[11px] font-semibold"
               style="background: var(--sr-error-soft); color: var(--sr-error)"
-            >
-              Limpar
-            </button>
+            />
           {/if}
           <button
             type="button"
@@ -505,14 +509,15 @@
         <span class="sr-font-display text-xs font-semibold" style="color: var(--sr-text-muted)">
           System Prompt — Thumbnail por IA (use &#123;accent_color&#125;, &#123;headline&#125;, &#123;title&#125;)
         </span>
-        <button
-          type="button"
-          onclick={() => (draft.thumbnail.thumbnail_system_prompt = defaultThumbnailPromptFor(resolvedLang))}
+        <ConfirmButton
+          label="Restaurar padrão"
+          confirmLabel="Restaurar?"
+          danger={false}
+          onConfirm={() => {
+            draft.thumbnail.thumbnail_system_prompt = defaultThumbnailPromptFor(resolvedLang);
+          }}
           class="sr-spring cursor-pointer rounded-full px-3 py-1 text-[11px] font-semibold"
-          style="background: var(--sr-surface-high); color: var(--sr-text)"
-        >
-          Restaurar padrão
-        </button>
+        />
       </div>
       <textarea
         bind:value={draft.thumbnail.thumbnail_system_prompt}

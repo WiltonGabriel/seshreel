@@ -15,6 +15,10 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main_window(app),
             "quit" => {
+                tracing::info!(
+                    module = "system",
+                    "Encerramento solicitado pelo menu da bandeja (Sair)."
+                );
                 let handle = app.clone();
                 tauri::async_runtime::spawn(async move {
                     if let Some(state) = handle.try_state::<DesktopState>() {

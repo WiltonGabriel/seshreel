@@ -143,6 +143,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     capture_mode: 'auto',
     auto_fit_canvas: true,
     audio_mode: 'game_only',
+    fallback_to_desktop_audio: false,
     record_microphone: false,
     microphone_device: null
   },

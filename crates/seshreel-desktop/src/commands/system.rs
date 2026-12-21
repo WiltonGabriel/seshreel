@@ -48,6 +48,11 @@ pub async fn get_system_info(
         tokio::task::spawn_blocking(detect_media_tools)
             .await
             .unwrap_or((false, false));
+    let obs_encoder_hint =
+        tokio::task::spawn_blocking(seshreel_obs::detect_obs_software_encoder_hint)
+            .await
+            .ok()
+            .flatten();
     Ok(SystemDiagnosticsInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
         os: std::env::consts::OS.to_string(),
@@ -56,6 +61,7 @@ pub async fn get_system_info(
         logs_dir: state.logs_dir.display().to_string(),
         ffmpeg_available,
         ffprobe_available,
+        obs_encoder_hint,
     })
 }
 

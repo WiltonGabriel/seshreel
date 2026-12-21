@@ -179,6 +179,83 @@ pub fn is_obs_process_running() -> bool {
     }
 }
 
+/// Parses an OBS `basic.ini` file (read-only) and returns a calm amber tip if recording uses CPU `x264`.
+pub fn parse_obs_encoder_hint_from_ini(content: &str) -> Option<String> {
+    let mut section = "";
+    let mut mode: Option<&str> = None;
+    let mut simple_rec_quality: Option<&str> = None;
+    let mut simple_stream_encoder: Option<&str> = None;
+    let mut adv_rec_encoder: Option<&str> = None;
+
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            section = &line[1..line.len() - 1];
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let key = k.trim();
+            let val = v.trim();
+            match (section, key) {
+                ("Output", "Mode") => mode = Some(val),
+                ("SimpleOutput", "RecQuality") => simple_rec_quality = Some(val),
+                ("SimpleOutput", "StreamEncoder") => simple_stream_encoder = Some(val),
+                ("AdvOut", "RecEncoder") => adv_rec_encoder = Some(val),
+                _ => {}
+            }
+        }
+    }
+
+    let is_advanced = mode.is_some_and(|m| m.eq_ignore_ascii_case("Advanced"));
+    let uses_x264 = if is_advanced {
+        adv_rec_encoder.is_some_and(|e| e.to_ascii_lowercase().contains("x264"))
+    } else {
+        let quality = simple_rec_quality.unwrap_or("Stream");
+        if quality.eq_ignore_ascii_case("Stream") {
+            simple_stream_encoder
+                .unwrap_or("x264")
+                .to_ascii_lowercase()
+                .contains("x264")
+        } else {
+            false
+        }
+    };
+
+    if uses_x264 {
+        Some(
+            "O OBS está gravando via CPU (x264), o que pode causar travamentos em jogos. Recomendado: em OBS > Configurações > Saída > Modo de saída: Avançado > Gravação, escolha o encoder da sua GPU (VAAPI / NVENC / AMF)."
+                .to_string(),
+        )
+    } else {
+        None
+    }
+}
+
+/// Inspects local OBS Studio profiles (read-only) and warns if recording is configured for CPU `x264`.
+pub fn detect_obs_software_encoder_hint() -> Option<String> {
+    let profiles_root = if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA")
+            .map(|a| std::path::PathBuf::from(a).join("obs-studio/basic/profiles"))
+    } else {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| home.map(|h| h.join(".config")))
+            .map(|c| c.join("obs-studio/basic/profiles"))
+    }?;
+
+    let entries = std::fs::read_dir(profiles_root).ok()?;
+    for entry in entries.flatten() {
+        let ini_path = entry.path().join("basic.ini");
+        if let Ok(text) = std::fs::read_to_string(ini_path)
+            && let Some(hint) = parse_obs_encoder_hint_from_ini(&text)
+        {
+            return Some(hint);
+        }
+    }
+    None
+}
+
 fn default_obs_binary() -> &'static str {
     if cfg!(target_os = "windows") {
         "obs64.exe"
@@ -213,5 +290,22 @@ mod tests {
         mgr.stop_if_launched_by_us();
         assert!(start.elapsed() < std::time::Duration::from_secs(3));
         assert!(mgr.child.is_none());
+    }
+
+    #[test]
+    fn detects_x264_and_allows_hardware_encoders() {
+        let adv_x264 = "[Output]\nMode=Advanced\n[AdvOut]\nRecEncoder=obs_x264\n";
+        assert!(parse_obs_encoder_hint_from_ini(adv_x264).is_some());
+
+        let adv_vaapi = "[Output]\nMode=Advanced\n[AdvOut]\nRecEncoder=ffmpeg_vaapi_tex\n";
+        assert!(parse_obs_encoder_hint_from_ini(adv_vaapi).is_none());
+
+        let simple_stream_x264 =
+            "[Output]\nMode=Simple\n[SimpleOutput]\nRecQuality=Stream\nStreamEncoder=x264\n";
+        assert!(parse_obs_encoder_hint_from_ini(simple_stream_x264).is_some());
+
+        let simple_stream_nvenc =
+            "[Output]\nMode=Simple\n[SimpleOutput]\nRecQuality=Stream\nStreamEncoder=nvenc\n";
+        assert!(parse_obs_encoder_hint_from_ini(simple_stream_nvenc).is_none());
     }
 }

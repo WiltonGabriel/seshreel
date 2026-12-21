@@ -131,8 +131,25 @@ async fn main() {
         inbox_tx,
     );
     let coord_for_inbox = coordinator.clone();
+    let db_for_inbox_guard = db.clone();
+    let data_dir_for_inbox = paths.data_dir.clone();
     tokio::spawn(async move {
         while let Some(ev) = inbox_rx.recv().await {
+            let path_str = ev.file_path.display().to_string();
+            if db_for_inbox_guard
+                .episodes()
+                .exists_by_source_path(&path_str)
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            if coord_for_inbox.live_status().await.active {
+                let cfg = db_for_inbox_guard.settings().load_config().unwrap_or_default();
+                let out_dir = seshreel_pipeline::resolve_output_dir(&cfg, &data_dir_for_inbox);
+                if ev.file_path.starts_with(&out_dir) {
+                    continue;
+                }
+            }
             let _ = coord_for_inbox
                 .import_video_path(
                     ev.file_path,
@@ -197,6 +214,7 @@ async fn main() {
             commands::get_settings,
             commands::save_settings,
             commands::test_obs,
+            commands::test_obs_recording,
             commands::test_ai,
             commands::list_ai_models,
             commands::setup_obs_scene,
@@ -204,6 +222,7 @@ async fn main() {
             commands::test_notification,
             commands::install_ffmpeg,
             commands::import_video,
+            commands::scan_recoverable_recordings,
             commands::cleanup_uploaded_files,
             commands::get_youtube_status,
             commands::save_youtube_credentials,
@@ -288,6 +307,10 @@ async fn main() {
                     let _ = window.hide();
                 } else {
                     api.prevent_close();
+                    tracing::info!(
+                        module = "system",
+                        "Encerramento solicitado pelo fechamento da janela principal."
+                    );
                     let handle = window.app_handle().clone();
                     tauri::async_runtime::spawn(async move {
                         if let Some(state) = handle.try_state::<DesktopState>() {

@@ -2,13 +2,15 @@ use super::SessionCoordinator;
 use super::lifecycle::InFlightGuard;
 use crate::segments::dedupe_remux_pairs;
 use chrono::{DateTime, Utc};
-use seshreel_core::{AppError, EpisodeState, SessionState};
+use seshreel_core::{AppError, EpisodeState, RecoverableRecording, SessionState};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 const RECOVERABLE_EXTS: &[&str] = &["mp4", "mkv", "mov", "flv"];
 const MIN_RECOVERABLE_BYTES: u64 = 102_400; // 100 KiB
+const MIN_ORPHAN_SCAN_BYTES: u64 = 1_048_576; // 1 MiB
+const MAX_ORPHAN_AGE_SECS: u64 = 14 * 24 * 60 * 60; // 14 days
 
 /// Parses `FilePath=...` and `RecFilePath=...` values from an OBS `basic.ini` file.
 pub(crate) fn parse_obs_record_dirs_from_ini(content: &str) -> Vec<PathBuf> {
@@ -246,10 +248,21 @@ impl SessionCoordinator {
                     continue;
                 }
 
+                let game_name = self
+                    .db
+                    .games()
+                    .get(session.game_id)
+                    .ok()
+                    .flatten()
+                    .map(|g| g.name)
+                    .unwrap_or_else(|| format!("id={}", session.game_id));
                 let err = AppError::system(
                     "recovered_after_crash",
-                    "Sessão interrompida antes do encerramento normal (possível reinício ou crash)",
-                    "Verifique o arquivo bruto na pasta de gravação do OBS.",
+                    format!(
+                        "Sessão de '{game_name}' interrompida antes do encerramento normal (nenhum arquivo encontrado em {} pasta(s) verificada(s))",
+                        record_dirs.len()
+                    ),
+                    "Verifique o arquivo bruto na pasta de gravação do OBS ou use 'Procurar vídeos não enviados' na Fila.",
                 );
                 let _ = self.db.sessions().mark_failed(&session.id, &err);
                 tracing::warn!(
@@ -257,7 +270,9 @@ impl SessionCoordinator {
                     session_id = %session.id,
                     error_code = %err.code,
                     suggested_action = %err.suggested_action,
-                    "Sessão anterior marcada para recuperação no boot."
+                    "Sessão anterior de '{}' marcada para recuperação no boot ({} pasta(s) verificada(s), 0 arquivo(s) encontrado(s)).",
+                    game_name,
+                    record_dirs.len()
                 );
             }
         }
@@ -280,6 +295,160 @@ impl SessionCoordinator {
                 }
             }
         }
+    }
+
+    /// Scans SeshReel output folders and OBS recording directories (including `$HOME`)
+    /// for untracked video files (>= 1 MiB, last 14 days) so the user can queue them manually.
+    pub(crate) async fn scan_recoverable_recordings(
+        &self,
+    ) -> Result<Vec<RecoverableRecording>, AppError> {
+        let cfg = self.db.settings().load_config().unwrap_or_default();
+        let games = self.db.games().list().unwrap_or_default();
+        let active_dir = self
+            .active
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|a| a.obs_record_dir.clone());
+
+        let mut dirs = discover_obs_record_dirs();
+        let output_base = crate::processor::resolve_output_dir(&cfg, &self.data_dir);
+        if output_base.is_dir() {
+            if !dirs.contains(&output_base) {
+                dirs.push(output_base.clone());
+            }
+            if let Ok(entries) = std::fs::read_dir(&output_base) {
+                for entry in entries.flatten() {
+                    let sub = entry.path();
+                    if sub.is_dir() && !dirs.contains(&sub) {
+                        dirs.push(sub);
+                    }
+                }
+            }
+        }
+
+        let cutoff = SystemTime::now()
+            .checked_sub(Duration::from_secs(MAX_ORPHAN_AGE_SECS))
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+
+        let mut known_paths = HashSet::new();
+        for ep in self
+            .db
+            .episodes()
+            .list_history(500)
+            .unwrap_or_default()
+            .into_iter()
+            .chain(self.db.episodes().list_queue().unwrap_or_default())
+        {
+            known_paths.insert(ep.source_file_path);
+            if let Some(final_path) = ep.final_file_path {
+                known_paths.insert(final_path);
+            }
+        }
+
+        let mut candidates: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+        let mut seen = HashSet::new();
+
+        for dir in &dirs {
+            if active_dir.as_ref().is_some_and(|ad| ad == dir) {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let path_lower = path.display().to_string().to_ascii_lowercase();
+                if path_lower.contains("/tmp/") || path_lower.contains("\\tmp\\") {
+                    continue;
+                }
+                let has_video_ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| RECOVERABLE_EXTS.contains(&e.to_ascii_lowercase().as_str()));
+                if !has_video_ext {
+                    continue;
+                }
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if meta.len() < MIN_ORPHAN_SCAN_BYTES {
+                    continue;
+                }
+                let Ok(mtime) = meta.modified() else {
+                    continue;
+                };
+                if mtime < cutoff {
+                    continue;
+                }
+                let key = path.display().to_string();
+                if known_paths.contains(&key)
+                    || self.db.episodes().exists_by_source_path(&key).unwrap_or(false)
+                    || !seen.insert(key)
+                {
+                    continue;
+                }
+                candidates.push((mtime, meta.len(), path));
+            }
+        }
+
+        let deduped_paths: HashSet<PathBuf> = dedupe_remux_pairs(
+            candidates.iter().map(|(_, _, p)| p.clone()).collect(),
+            None,
+        )
+        .into_iter()
+        .collect();
+
+        let mut results: Vec<(SystemTime, RecoverableRecording)> = candidates
+            .into_iter()
+            .filter(|(_, _, p)| deduped_paths.contains(p))
+            .map(|(mtime, size_bytes, path)| {
+                let file_name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("video.mp4")
+                    .to_string();
+                let parent_name = path
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+
+                let suggested_game = games.iter().find(|g| {
+                    let gname = g.name.to_ascii_lowercase();
+                    let folder = g
+                        .local_folder_name
+                        .as_deref()
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    !parent_name.is_empty()
+                        && (parent_name == gname
+                            || (!folder.is_empty() && parent_name == folder)
+                            || parent_name == g.slug.to_ascii_lowercase())
+                });
+
+                let modified_at = DateTime::<Utc>::from(mtime).to_rfc3339();
+                (
+                    mtime,
+                    RecoverableRecording {
+                        file_path: path.display().to_string(),
+                        file_name,
+                        size_bytes,
+                        modified_at,
+                        suggested_game_id: suggested_game.map(|g| g.id),
+                        suggested_game_name: suggested_game.map(|g| g.name.clone()),
+                    },
+                )
+            })
+            .collect();
+
+        results.sort_by(|a, b| b.0.cmp(&a.0));
+        results.truncate(20);
+        Ok(results.into_iter().map(|(_, r)| r).collect())
     }
 }
 

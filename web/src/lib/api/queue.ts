@@ -3,6 +3,7 @@ import type {
   Episode,
   ErrorPayload,
   LiveRecordingStatus,
+  RecoverableRecording,
   SmartPauseStatus,
   UploadProcessingMode,
   VideoFormatOverride,
@@ -60,6 +61,11 @@ export const queueApi = {
 
   quota: () =>
     isTauri() ? tauriCall<DailyQuotaSummary>('get_quota') : httpRequest<DailyQuotaSummary>('/api/quota'),
+
+  scanRecoverableRecordings: () =>
+    isTauri()
+      ? tauriCall<RecoverableRecording[]>('scan_recoverable_recordings')
+      : httpRequest<RecoverableRecording[]>('/api/recovery/orphans'),
 
   importVideo: (params: {
     filePath: string;

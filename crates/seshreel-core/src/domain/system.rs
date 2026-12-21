@@ -90,4 +90,31 @@ pub struct SystemDiagnosticsInfo {
     pub logs_dir: String,
     pub ffmpeg_available: bool,
     pub ffprobe_available: bool,
+    #[serde(default)]
+    pub obs_encoder_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TestRecordingResult {
+    pub ok: bool,
+    pub width: u32,
+    pub height: u32,
+    pub duration_secs: f64,
+    pub is_black_screen: bool,
+    pub has_audio_stream: bool,
+    pub max_volume_db: Option<f64>,
+    pub audio_silent: bool,
+    pub obs_audio_attached: bool,
+    pub summary: String,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecoverableRecording {
+    pub file_path: String,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub modified_at: String,
+    pub suggested_game_id: Option<i64>,
+    pub suggested_game_name: Option<String>,
 }

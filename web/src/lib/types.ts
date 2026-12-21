@@ -54,6 +54,30 @@ export interface SystemDiagnosticsInfo {
   logs_dir: string;
   ffmpeg_available: boolean;
   ffprobe_available: boolean;
+  obs_encoder_hint?: string | null;
+}
+
+export interface TestRecordingResult {
+  ok: boolean;
+  width: number;
+  height: number;
+  duration_secs: number;
+  is_black_screen: boolean;
+  has_audio_stream: boolean;
+  max_volume_db: number | null;
+  audio_silent: boolean;
+  obs_audio_attached: boolean;
+  summary: string;
+  warnings: string[];
+}
+
+export interface RecoverableRecording {
+  file_path: string;
+  file_name: string;
+  size_bytes: number;
+  modified_at: string;
+  suggested_game_id: number | null;
+  suggested_game_name: string | null;
 }
 
 export interface LiveRecordingStatus {
@@ -239,6 +263,7 @@ export interface AppConfig {
     capture_mode: string;
     auto_fit_canvas: boolean;
     audio_mode: 'game_only' | 'desktop' | string;
+    fallback_to_desktop_audio?: boolean;
     record_microphone: boolean;
     microphone_device: string | null;
   };

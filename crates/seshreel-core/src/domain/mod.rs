@@ -14,6 +14,6 @@ pub use log_event::{LogEvent, LogFilter, LogLevel};
 pub use quota::DailyQuotaSummary;
 pub use session::{Segment, SegmentStatus, Session, SessionState, TriggerMode};
 pub use system::{
-    AppStorageStatus, DiskStatus, LiveRecordingStatus, RunningProcessCandidate,
-    SystemDiagnosticsInfo, YoutubeAuthStatus,
+    AppStorageStatus, DiskStatus, LiveRecordingStatus, RecoverableRecording,
+    RunningProcessCandidate, SystemDiagnosticsInfo, TestRecordingResult, YoutubeAuthStatus,
 };

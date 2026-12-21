@@ -73,9 +73,12 @@ pub fn export_diagnostics_text(
          OS/Arch: {} / {}\n\
          Exported: {}\n\
          Mode: {:?}\n\
+         OBS: audio_mode={}, fallback_desktop_audio={}, auto_launch={}, auto_close={}\n\
+         Rules: start_delay={}s, split={}m, discard={}s, folder_layout={:?}, output_dir={}\n\
          Destination: {:?} (YouTube privacy: {:?})\n\
          AI: {:?} (preset: {:?} / {}, audio: {})\n\
-         Editing preset: {:?} | Thumbnail style: {:?}\n\
+         Editing: preset={:?}, subtitles={} | Thumbnail: {:?}\n\
+         Lifecycle: launch_at_login={}, auto_exit={}\n\
          Configured secrets (names only): {}\n\n\
          --- Recent Events ({}) ---\n",
         env!("CARGO_PKG_VERSION"),
@@ -83,6 +86,15 @@ pub fn export_diagnostics_text(
         std::env::consts::ARCH,
         Utc::now().to_rfc3339(),
         cfg.mode,
+        cfg.obs.audio_mode,
+        cfg.obs.fallback_to_desktop_audio,
+        cfg.obs.auto_launch,
+        cfg.obs.auto_close,
+        cfg.rules.start_delay_secs,
+        cfg.rules.split_interval_mins,
+        cfg.rules.min_session_discard_secs,
+        cfg.destination.folder_layout,
+        cfg.destination.local_output_dir.as_deref().unwrap_or("<default>"),
         cfg.destination.mode,
         cfg.destination.youtube_privacy,
         cfg.ai.provider,
@@ -90,7 +102,10 @@ pub fn export_diagnostics_text(
         cfg.ai.api_model,
         cfg.ai.analyze_audio,
         cfg.editing.preset,
+        cfg.editing.subtitles_enabled,
         cfg.thumbnail.style,
+        cfg.ui.launch_at_login,
+        cfg.ui.auto_exit_after_session,
         if sanitized_config.secrets_configured.is_empty() {
             "none".to_string()
         } else {
@@ -209,6 +224,8 @@ mod tests {
         }];
         let txt = export_diagnostics_text(&cfg, &events);
         assert!(txt.contains("SeshReel Diagnostics"));
+        assert!(txt.contains("fallback_desktop_audio=false"));
+        assert!(txt.contains("start_delay="));
         assert!(txt.contains("obs_password"));
         assert!(txt.contains("ai_cli_timeout"));
         assert!(!txt.contains("super-secret"));

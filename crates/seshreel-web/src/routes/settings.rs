@@ -241,3 +241,10 @@ pub async fn test_notification(
         Err(e) => app_error_response(e),
     }
 }
+
+pub async fn test_obs_recording(State(state): State<WebState>) -> Response {
+    match state.coordinator.test_obs_recording().await {
+        Ok(result) => (StatusCode::OK, Json(result)).into_response(),
+        Err(e) => app_error_response(e),
+    }
+}

@@ -15,6 +15,7 @@ pub struct ObsConfig {
     pub capture_mode: String,
     pub auto_fit_canvas: bool,
     pub audio_mode: String,
+    pub fallback_to_desktop_audio: bool,
     pub record_microphone: bool,
     pub microphone_device: Option<String>,
 }
@@ -34,6 +35,7 @@ impl Default for ObsConfig {
             capture_mode: "auto".to_string(),
             auto_fit_canvas: true,
             audio_mode: "game_only".to_string(),
+            fallback_to_desktop_audio: false,
             record_microphone: false,
             microphone_device: None,
         }

@@ -2,8 +2,8 @@ use super::{DesktopState, err_payload};
 use chrono::Utc;
 use serde_json::{Value, json};
 use seshreel_core::{
-    DailyQuotaSummary, Episode, ErrorPayload, ImportVideoOptions, UploadProcessingMode,
-    VideoFormatOverride, YoutubePrivacy,
+    DailyQuotaSummary, Episode, ErrorPayload, ImportVideoOptions, RecoverableRecording,
+    UploadProcessingMode, VideoFormatOverride, YoutubePrivacy,
 };
 use seshreel_web::CoordinatorHandle;
 use std::path::PathBuf;
@@ -137,4 +137,15 @@ pub async fn import_video(
         .await
         .map_err(err_payload)?;
     Ok(json!({ "imported": true, "episode_id": ep_id }))
+}
+
+#[tauri::command]
+pub async fn scan_recoverable_recordings(
+    state: State<'_, DesktopState>,
+) -> Result<Vec<RecoverableRecording>, ErrorPayload> {
+    state
+        .coordinator
+        .scan_recoverable_recordings()
+        .await
+        .map_err(err_payload)
 }

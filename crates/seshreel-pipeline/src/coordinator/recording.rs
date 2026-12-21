@@ -219,6 +219,18 @@ impl SessionCoordinator {
         let mut obs_launched_by_us = false;
         let client = ObsWsClient::new(cfg.obs.clone(), password);
 
+        // Pre-create the isolated sink BEFORE launching OBS so `pulse-input` never binds
+        // to a missing `seshreel_game_sink.monitor` during OBS startup.
+        if cfg.obs.audio_mode.trim().eq_ignore_ascii_case("game_only") {
+            if let Err(e) = client.prepare_audio_isolation().await {
+                tracing::warn!(
+                    module = "obs",
+                    "Pré-ativação do isolamento de áudio falhou: {}",
+                    e.root_cause
+                );
+            }
+        }
+
         let info = match client.connect().await {
             Ok(info) => info,
             Err(first_err) if cfg.obs.auto_launch => {
@@ -250,6 +262,7 @@ impl SessionCoordinator {
                         match connected {
                             Some(i) => i,
                             None => {
+                                let _ = client.disconnect().await;
                                 self.obs_process
                                     .lock()
                                     .await
@@ -266,11 +279,20 @@ impl SessionCoordinator {
                             }
                         }
                     }
-                    Ok(false) => return Err(first_err),
-                    Err(launch_err) => return Err(launch_err),
+                    Ok(false) => {
+                        let _ = client.disconnect().await;
+                        return Err(first_err);
+                    }
+                    Err(launch_err) => {
+                        let _ = client.disconnect().await;
+                        return Err(launch_err);
+                    }
                 }
             }
-            Err(e) => return Err(e),
+            Err(e) => {
+                let _ = client.disconnect().await;
+                return Err(e);
+            }
         };
 
         if info.is_recording && cfg.obs.respect_manual_recording {
@@ -343,6 +365,16 @@ impl SessionCoordinator {
         let pre_existing_files = snapshot_video_files(obs_record_dir.as_deref());
 
         if let Err(e) = client.start_record_for_game(game_name, &executables).await {
+            if e.code == "obs_audio_isolation_failed" {
+                notify_event(
+                    &cfg.notifications,
+                    self.secrets.as_ref(),
+                    "SeshReel — Falha no áudio isolado",
+                    &e.root_cause,
+                    true,
+                )
+                .await;
+            }
             let _ = client.disconnect().await;
             if obs_launched_by_us && cfg.obs.auto_close {
                 self.obs_process
@@ -399,6 +431,123 @@ impl SessionCoordinator {
                     .await;
                 }
             });
+
+            // Live silent-audio watchdog (Linux game_only): verify OBS is actually reading
+            // from `seshreel_game_sink.monitor` 15s into recording, self-heal once, and alert
+            // immediately if still unattached so the user never plays 40 min muted.
+            if cfg!(target_os = "linux") {
+                let active_ref = self.active.clone();
+                let obs_ref = self.obs_client.clone();
+                let secrets_ref = self.secrets.clone();
+                let notif_cfg = cfg.notifications.clone();
+                let gname = game_name.to_string();
+                let exes = executables.clone();
+                let sid = session.id.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(15)).await;
+                    let still_active = active_ref
+                        .lock()
+                        .await
+                        .as_ref()
+                        .is_some_and(|a| a.session_id == sid);
+                    if !still_active {
+                        return;
+                    }
+                    let attached = tokio::task::spawn_blocking(
+                        seshreel_obs::is_obs_capturing_seshreel_sink,
+                    )
+                    .await
+                    .unwrap_or(false);
+
+                    if !attached {
+                        tracing::warn!(
+                            module = "obs",
+                            session_id = %sid,
+                            "OBS ainda não conectou à fonte 'SeshReel Audio' — tentando auto-reparo..."
+                        );
+                        {
+                            let guard = obs_ref.lock().await;
+                            if let Some(c) = guard.as_ref() {
+                                let _ = c.repair_isolated_audio_source(&exes).await;
+                            }
+                        }
+                        let g = gname.clone();
+                        let e = exes.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            seshreel_obs::route_game_streams_to_sink(&g, &e)
+                        })
+                        .await;
+
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                        let still_active_2 = active_ref
+                            .lock()
+                            .await
+                            .as_ref()
+                            .is_some_and(|a| a.session_id == sid);
+                        if !still_active_2 {
+                            return;
+                        }
+                        let attached_after = tokio::task::spawn_blocking(
+                            seshreel_obs::is_obs_capturing_seshreel_sink,
+                        )
+                        .await
+                        .unwrap_or(false);
+
+                        if !attached_after {
+                            let msg = format!(
+                                "O OBS não conectou ao áudio isolado do jogo ('SeshReel Audio') durante '{gname}'. O vídeo pode ficar sem som."
+                            );
+                            tracing::error!(
+                                module = "obs",
+                                session_id = %sid,
+                                error_code = "obs_audio_silent_warning",
+                                suggested_action = "Pare a gravação e execute 'Testar gravação (5s)' em Ajustes > OBS.",
+                                "{}",
+                                msg
+                            );
+                            notify_event(
+                                &notif_cfg,
+                                secrets_ref.as_ref(),
+                                "SeshReel — Aviso: áudio desconectado",
+                                &msg,
+                                true,
+                            )
+                            .await;
+                        } else {
+                            tracing::info!(
+                                module = "obs",
+                                session_id = %sid,
+                                "Auto-reparo da fonte 'SeshReel Audio' concluído com sucesso."
+                            );
+                        }
+                    }
+
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    let still_active_3 = active_ref
+                        .lock()
+                        .await
+                        .as_ref()
+                        .is_some_and(|a| a.session_id == sid);
+                    if !still_active_3 {
+                        return;
+                    }
+                    let routed_count = tokio::task::spawn_blocking(
+                        seshreel_obs::count_streams_on_seshreel_sink,
+                    )
+                    .await
+                    .unwrap_or(0);
+                    if routed_count == 0 {
+                        tracing::warn!(
+                            module = "obs",
+                            session_id = %sid,
+                            error_code = "obs_audio_no_game_stream",
+                            suggested_action = "Verifique se o jogo está emitindo som ou adicione o executável correto em Apps.",
+                            "Nenhum stream de áudio do jogo '{}' foi roteado para seshreel_game_sink após 25s.",
+                            gname
+                        );
+                    }
+                });
+            }
         }
 
         if cfg.rules.split_interval_mins > 0 && info.split_supported {

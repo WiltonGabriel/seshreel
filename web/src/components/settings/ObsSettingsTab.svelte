@@ -6,7 +6,9 @@
     AppConfig,
     AudioDeviceInfo,
     ObsConnectionInfo,
-    ObsSceneSetupResult
+    ObsSceneSetupResult,
+    SystemDiagnosticsInfo,
+    TestRecordingResult
   } from '../../lib/types';
   import ToggleSwitch from '../common/ToggleSwitch.svelte';
 
@@ -16,6 +18,7 @@
     launchArgsText: string;
     secretsConfigured: string[];
     resolvedLang: ResolvedLang;
+    sysInfo?: SystemDiagnosticsInfo | null;
   }
 
   let {
@@ -23,7 +26,8 @@
     obsPassword = $bindable(),
     launchArgsText = $bindable(),
     secretsConfigured,
-    resolvedLang
+    resolvedLang,
+    sysInfo = null
   }: Props = $props();
 
   let audioDevices = $state<AudioDeviceInfo[]>([]);
@@ -37,6 +41,9 @@
   let sceneResult = $state<ObsSceneSetupResult | null>(null);
   let sceneError = $state<string | null>(null);
   let settingUpScene = $state(false);
+  let testingRec = $state(false);
+  let recTestResult = $state<TestRecordingResult | null>(null);
+  let recTestError = $state<string | null>(null);
 
   const obsCurrentMicLabel = $derived.by(() => {
     const cur = audioDevices.find((d) => d.is_obs_current);
@@ -100,6 +107,23 @@
       }
     } finally {
       settingUpScene = false;
+    }
+  }
+
+  async function runTestRecording() {
+    testingRec = true;
+    recTestResult = null;
+    recTestError = null;
+    try {
+      recTestResult = await api.testObsRecording();
+    } catch (e) {
+      if (e instanceof ApiError && e.payload) {
+        recTestError = `${e.payload.root_cause} — ${e.payload.suggested_action}`;
+      } else {
+        recTestError = 'Falha ao executar teste de gravação (5s).';
+      }
+    } finally {
+      testingRec = false;
     }
   }
 </script>
@@ -261,6 +285,22 @@
     </button>
   </div>
 
+  {#if draft.obs.audio_mode !== 'desktop'}
+    <div class="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5" style="background: var(--sr-surface-high)">
+      <div class="min-w-0">
+        <span class="block text-xs font-medium">Permitir fallback para áudio do desktop</span>
+        <span class="block text-[10px]" style="color: var(--sr-text-muted)">
+          Desligado por padrão para sua privacidade (nunca grava Discord/navegador por engano). Se o isolamento falhar, o SeshReel avisa imediatamente.
+        </span>
+      </div>
+      <ToggleSwitch
+        checked={draft.obs.fallback_to_desktop_audio ?? false}
+        label="Permitir fallback para áudio do desktop"
+        onChange={(v) => (draft.obs.fallback_to_desktop_audio = v)}
+      />
+    </div>
+  {/if}
+
   <div class="flex items-center justify-between pt-1">
     <span class="text-sm">{resolvedLang === 'en' ? 'Capture microphone' : 'Capturar microfone'}</span>
     <ToggleSwitch
@@ -320,6 +360,16 @@
   <em>Configurações → Saída → Gravação → Caminho de gravação</em>.
 </div>
 
+{#if sysInfo?.obs_encoder_hint}
+  <div
+    class="rounded-2xl px-4 py-3 text-xs leading-relaxed"
+    style="background: var(--sr-warning-soft); border: 1px solid rgba(245, 158, 11, 0.35); color: var(--sr-text)"
+  >
+    <strong style="color: var(--sr-warning)">Dica de desempenho:</strong>
+    {sysInfo.obs_encoder_hint}
+  </div>
+{/if}
+
 <div class="flex flex-wrap items-center gap-3">
   <button
     type="button"
@@ -329,6 +379,15 @@
     style="background: var(--sr-surface-high); color: var(--sr-text)"
   >
     {testing ? 'Testando…' : 'Testar'}
+  </button>
+  <button
+    type="button"
+    onclick={runTestRecording}
+    disabled={testingRec}
+    class="sr-spring sr-font-display cursor-pointer rounded-full px-5 py-2 text-xs font-semibold"
+    style="background: var(--sr-surface-high); border: 1px solid var(--sr-border); color: var(--sr-text)"
+  >
+    {testingRec ? 'Gravando teste (5s)…' : 'Testar gravação (5s)'}
   </button>
   <button
     type="button"
@@ -345,6 +404,32 @@
     </span>
   {/if}
 </div>
+
+{#if recTestResult}
+  <div
+    class="rounded-2xl p-4 text-xs leading-relaxed"
+    style={recTestResult.ok && recTestResult.warnings.length === 0
+      ? 'background: var(--sr-success-soft); color: var(--sr-success)'
+      : recTestResult.ok
+        ? 'background: var(--sr-warning-soft); border: 1px solid rgba(245, 158, 11, 0.35); color: var(--sr-text)'
+        : 'background: var(--sr-error-soft); color: var(--sr-error)'}
+  >
+    <p class="font-semibold">{recTestResult.summary}</p>
+    {#if recTestResult.warnings.length > 0}
+      <ul class="mt-1.5 list-disc space-y-0.5 pl-4 opacity-90">
+        {#each recTestResult.warnings as w}
+          <li>{w}</li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+{/if}
+
+{#if recTestError}
+  <div class="rounded-2xl p-4 text-xs" style="background: var(--sr-error-soft); color: var(--sr-error)">
+    {recTestError}
+  </div>
+{/if}
 
 {#if sceneResult}
   <div class="rounded-2xl p-4 text-xs" style="background: var(--sr-success-soft); color: var(--sr-success)">

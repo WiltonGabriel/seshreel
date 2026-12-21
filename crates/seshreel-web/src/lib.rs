@@ -57,6 +57,10 @@ pub fn build_router(state: WebState) -> Router {
         .route("/api/history", get(routes::queue::get_history))
         .route("/api/quota", get(routes::queue::get_quota))
         .route(
+            "/api/recovery/orphans",
+            get(routes::queue::scan_recoverable_recordings),
+        )
+        .route(
             "/api/logs",
             get(routes::logs::get_logs).delete(routes::logs::clear_logs),
         )
@@ -66,6 +70,10 @@ pub fn build_router(state: WebState) -> Router {
             get(routes::settings::get_settings).put(routes::settings::save_settings),
         )
         .route("/api/settings/test-obs", post(routes::settings::test_obs))
+        .route(
+            "/api/settings/test-obs-recording",
+            post(routes::settings::test_obs_recording),
+        )
         .route("/api/settings/test-ai", post(routes::settings::test_ai))
         .route("/api/settings/ai-models", post(routes::settings::list_ai_models))
         .route(

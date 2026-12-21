@@ -104,8 +104,25 @@ async fn run_daemon(
         inbox_tx,
     );
     let coord_for_inbox = coordinator.clone();
+    let db_for_inbox_guard = db.clone();
+    let data_dir_for_inbox = paths.data_dir.clone();
     tokio::spawn(async move {
         while let Some(ev) = inbox_rx.recv().await {
+            let path_str = ev.file_path.display().to_string();
+            if db_for_inbox_guard
+                .episodes()
+                .exists_by_source_path(&path_str)
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            if coord_for_inbox.live_status().await.active {
+                let cfg = db_for_inbox_guard.settings().load_config().unwrap_or_default();
+                let out_dir = seshreel_pipeline::resolve_output_dir(&cfg, &data_dir_for_inbox);
+                if ev.file_path.starts_with(&out_dir) {
+                    continue;
+                }
+            }
             let _ = coord_for_inbox
                 .import_video_path(
                     ev.file_path,
@@ -151,21 +168,29 @@ async fn run_daemon(
         }
     };
 
+    let reason = std::sync::Arc::new(std::sync::Mutex::new("auto-exit"));
+    let reason_ref = reason.clone();
+
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             tokio::select! {
-                _ = shutdown_signal() => {},
+                sig = shutdown_signal() => {
+                    if let Ok(mut g) = reason_ref.lock() {
+                        *g = sig;
+                    }
+                },
                 _ = auto_shutdown => {},
             }
         })
         .await?;
 
     let _ = coordinator.stop_active_recording().await;
-    tracing::info!(module = "system", "SeshReel encerrado.");
+    let shutdown_reason = reason.lock().map(|g| *g).unwrap_or("unknown");
+    tracing::info!(module = "system", "SeshReel encerrado ({shutdown_reason}).");
     Ok(())
 }
 
-async fn shutdown_signal() {
+async fn shutdown_signal() -> &'static str {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
     };
@@ -183,7 +208,7 @@ async fn shutdown_signal() {
     let terminate = std::future::pending::<()>();
 
     tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
+        _ = ctrl_c => "SIGINT",
+        _ = terminate => "SIGTERM",
     }
 }

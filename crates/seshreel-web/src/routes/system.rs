@@ -14,6 +14,12 @@ pub async fn system_info(State(state): State<WebState>) -> Response {
     .await
     .unwrap_or((false, false));
 
+    let obs_encoder_hint =
+        tokio::task::spawn_blocking(seshreel_obs::detect_obs_software_encoder_hint)
+            .await
+            .ok()
+            .flatten();
+
     let data_dir = state
         .logs_dir
         .parent()
@@ -30,6 +36,7 @@ pub async fn system_info(State(state): State<WebState>) -> Response {
             logs_dir: state.logs_dir.display().to_string(),
             ffmpeg_available,
             ffprobe_available,
+            obs_encoder_hint,
         }),
     )
         .into_response()

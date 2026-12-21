@@ -1,8 +1,17 @@
 <script lang="ts">
-  import { AlertTriangle, CheckCircle2, CloudUpload, PauseCircle, Sparkles, Square } from 'lucide-svelte';
-  import { formatTimer } from '../lib/api';
+  import { AlertTriangle, CheckCircle2, CloudUpload, FolderSearch, PauseCircle, Sparkles, Square } from 'lucide-svelte';
+  import { onMount } from 'svelte';
+  import { api, formatTimer } from '../lib/api';
   import type { TranslationDict } from '../lib/i18n';
-  import type { AppConfig, Episode, Game, LiveRecordingStatus, SmartPauseStatus } from '../lib/types';
+  import type {
+    AppConfig,
+    Episode,
+    Game,
+    LiveRecordingStatus,
+    RecoverableRecording,
+    SmartPauseStatus
+  } from '../lib/types';
+  import ConfirmButton from '../components/common/ConfirmButton.svelte';
   import ReelLogo from '../components/common/ReelLogo.svelte';
   import VideoDropzone from '../components/queue/VideoDropzone.svelte';
 
@@ -44,6 +53,88 @@
   let reviewDescriptions = $state<Record<string, string>>({});
   let approvingId = $state<string | null>(null);
   let busyId = $state<string | null>(null);
+  let orphans = $state<RecoverableRecording[]>([]);
+  let scanningOrphans = $state(false);
+  let orphanGames = $state<Record<string, number>>({});
+  let importingOrphan = $state<string | null>(null);
+  let ignoredPaths = $state<string[]>([]);
+
+  const IGNORED_STORAGE_KEY = 'seshreel_ignored_orphans_v1';
+
+  const visibleOrphans = $derived(
+    orphans.filter((o) => !ignoredPaths.includes(o.file_path))
+  );
+
+  function loadIgnored() {
+    try {
+      const raw = localStorage.getItem(IGNORED_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) ignoredPaths = parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function ignoreOrphan(path: string) {
+    if (!ignoredPaths.includes(path)) {
+      ignoredPaths = [...ignoredPaths, path];
+      try {
+        localStorage.setItem(IGNORED_STORAGE_KEY, JSON.stringify(ignoredPaths));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }
+
+  async function scanOrphans() {
+    scanningOrphans = true;
+    try {
+      const found = await api.scanRecoverableRecordings();
+      orphans = found;
+      const nextGames = { ...orphanGames };
+      for (const item of found) {
+        if (nextGames[item.file_path] == null) {
+          const fallback = item.suggested_game_id ?? games[0]?.id;
+          if (fallback != null) nextGames[item.file_path] = fallback;
+        }
+      }
+      orphanGames = nextGames;
+    } catch {
+      // non-fatal background scan
+    } finally {
+      scanningOrphans = false;
+    }
+  }
+
+  async function queueOrphan(item: RecoverableRecording) {
+    importingOrphan = item.file_path;
+    try {
+      const gameId = orphanGames[item.file_path] ?? item.suggested_game_id ?? games[0]?.id ?? null;
+      await api.importVideo({
+        filePath: item.file_path,
+        gameId,
+        copyIntoImports: false
+      });
+      orphans = orphans.filter((o) => o.file_path !== item.file_path);
+      onImported();
+    } finally {
+      importingOrphan = null;
+    }
+  }
+
+  function formatFileSize(bytes: number): string {
+    if (bytes <= 0) return '';
+    const gb = bytes / (1024 * 1024 * 1024);
+    if (gb >= 1) return `${gb.toFixed(1)} GB`;
+    return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
+  }
+
+  onMount(() => {
+    loadIgnored();
+    void scanOrphans();
+  });
 
   async function handleApprove(ep: Episode) {
     approvingId = ep.id;
@@ -218,15 +309,30 @@
             </svg>
           {/if}
 
-          <button
-            type="button"
-            onclick={onStop}
-            class="sr-spring sr-font-display flex cursor-pointer items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white hover:-translate-y-0.5"
-            style="background: var(--sr-coral); box-shadow: 0 10px 24px -8px rgba(255, 107, 74, 0.55);"
-          >
-            <Square size={14} fill="currentColor" />
-            <span>Parar</span>
-          </button>
+          {#if recording.elapsed_secs >= 60}
+            <ConfirmButton
+              label="Parar"
+              confirmLabel="Parar gravação?"
+              danger={true}
+              onConfirm={onStop}
+              class="sr-spring sr-font-display flex cursor-pointer items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white hover:-translate-y-0.5"
+              style="background: var(--sr-coral); box-shadow: 0 10px 24px -8px rgba(255, 107, 74, 0.55);"
+            >
+              {#snippet icon()}
+                <Square size={14} fill="currentColor" />
+              {/snippet}
+            </ConfirmButton>
+          {:else}
+            <button
+              type="button"
+              onclick={onStop}
+              class="sr-spring sr-font-display flex cursor-pointer items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white hover:-translate-y-0.5"
+              style="background: var(--sr-coral); box-shadow: 0 10px 24px -8px rgba(255, 107, 74, 0.55);"
+            >
+              <Square size={14} fill="currentColor" />
+              <span>Parar</span>
+            </button>
+          {/if}
         </div>
       </div>
     </div>
@@ -268,9 +374,75 @@
     <VideoDropzone {games} {config} {onImported} />
   {/if}
 
+  <!-- Recoverable untracked videos banner -->
+  {#if visibleOrphans.length > 0}
+    <div
+      class="flex flex-col gap-3 rounded-3xl p-5"
+      style="background: var(--sr-warning-soft); border: 1px solid rgba(245, 158, 11, 0.35); color: var(--sr-text)"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-warning)">
+          Vídeos não enviados encontrados no disco ({visibleOrphans.length})
+        </span>
+        <span class="text-[11px]" style="color: var(--sr-text-muted)">
+          Arquivos gravados pelo OBS que ainda não entraram na fila.
+        </span>
+      </div>
+      <div class="flex flex-col gap-2">
+        {#each visibleOrphans as item (item.file_path)}
+          <div
+            class="flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3"
+            style="background: var(--sr-surface-low); border: 1px solid var(--sr-border)"
+          >
+            <div class="min-w-0 flex-1">
+              <span class="sr-font-mono block truncate text-xs font-semibold">{item.file_name}</span>
+              <span class="text-[10px]" style="color: var(--sr-text-muted)">
+                {formatFileSize(item.size_bytes)} · {item.file_path}
+              </span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              {#if games.length > 0}
+                <select
+                  value={orphanGames[item.file_path] ?? item.suggested_game_id ?? games[0]?.id}
+                  onchange={(e) => {
+                    orphanGames[item.file_path] = Number((e.currentTarget as HTMLSelectElement).value);
+                  }}
+                  aria-label="App ou jogo do vídeo"
+                  class="rounded-full px-3 py-1.5 text-[11px] outline-none"
+                  style="background: var(--sr-surface-high); border: 1px solid var(--sr-border); color: var(--sr-text)"
+                >
+                  {#each games as g}
+                    <option value={g.id}>{g.name}</option>
+                  {/each}
+                </select>
+              {/if}
+              <button
+                type="button"
+                disabled={importingOrphan === item.file_path}
+                onclick={() => void queueOrphan(item)}
+                class="sr-spring sr-font-display cursor-pointer rounded-full px-3.5 py-1.5 text-[11px] font-semibold text-white"
+                style="background: var(--sr-accent)"
+              >
+                {importingOrphan === item.file_path ? 'Enviando…' : 'Enviar pra Fila'}
+              </button>
+              <button
+                type="button"
+                onclick={() => ignoreOrphan(item.file_path)}
+                class="sr-spring sr-font-display cursor-pointer rounded-full px-3 py-1.5 text-[11px] font-semibold"
+                style="background: var(--sr-surface-high); color: var(--sr-text-muted)"
+              >
+                Ignorar
+              </button>
+            </div>
+          </div>
+        {/each}
+      </div>
+    </div>
+  {/if}
+
   <!-- Pipeline cards -->
   <div class="flex flex-col gap-3">
-    <div class="flex items-center justify-between px-1">
+    <div class="flex flex-wrap items-center justify-between gap-2 px-1">
       <div class="flex items-center gap-2.5">
         <h2 class="sr-font-display text-sm font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
           {t.queue.title}
@@ -285,9 +457,21 @@
           </span>
         {/if}
       </div>
-      <span class="sr-font-mono text-xs" style="color: var(--sr-text-muted)">
-        {items.length}
-      </span>
+      <div class="flex items-center gap-2.5">
+        <button
+          type="button"
+          onclick={() => void scanOrphans()}
+          disabled={scanningOrphans}
+          class="sr-spring sr-font-display flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold"
+          style="background: var(--sr-surface-high); color: var(--sr-text)"
+        >
+          <FolderSearch size={12} />
+          {scanningOrphans ? 'Procurando…' : 'Procurar vídeos não enviados'}
+        </button>
+        <span class="sr-font-mono text-xs" style="color: var(--sr-text-muted)">
+          {items.length}
+        </span>
+      </div>
     </div>
 
     {#if items.length === 0}
@@ -322,6 +506,10 @@
                   {#if ep.duration_secs > 0}
                     <span>·</span>
                     <span class="sr-font-mono">{formatTimer(ep.duration_secs)}</span>
+                  {/if}
+                  {#if ep.file_size_bytes > 0}
+                    <span>·</span>
+                    <span class="sr-font-mono">{formatFileSize(ep.file_size_bytes)}</span>
                   {/if}
                 </div>
               </div>

@@ -13,6 +13,7 @@ async fn ensure_input_in_scene(
     kind: &str,
     settings: serde_json::Value,
     muted: bool,
+    force_recreate: bool,
 ) -> Result<(), AppError> {
     let inputs = client.inputs().list(None).await.map_err(|e| {
         AppError::obs(
@@ -23,7 +24,37 @@ async fn ensure_input_in_scene(
     })?;
 
     if let Some(existing) = inputs.iter().find(|i| i.id.name == source_name) {
-        if existing.kind == kind || existing.unversioned_kind == kind {
+        let same_kind = existing.kind == kind || existing.unversioned_kind == kind;
+        if force_recreate || !same_kind {
+            if !same_kind {
+                tracing::info!(
+                    module = "obs",
+                    "Recriando fonte '{}' ({} -> {}) para alinhar com o modo de áudio.",
+                    source_name,
+                    existing.kind,
+                    kind
+                );
+            }
+            let _ = client.inputs().remove(InputId::Name(source_name)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            client
+                .inputs()
+                .create(Create {
+                    scene: SceneId::Name(scene_name),
+                    input: source_name,
+                    kind,
+                    settings: Some(settings),
+                    enabled: Some(true),
+                })
+                .await
+                .map_err(|e| {
+                    AppError::obs(
+                        "obs_audio_create_failed",
+                        format!("Falha ao recriar fonte de áudio '{source_name}' ({kind}): {e}"),
+                        "Confirme se o plugin de áudio do sistema está disponível no OBS.",
+                    )
+                })?;
+        } else {
             let in_scene = client
                 .scene_items()
                 .id(Id {
@@ -57,14 +88,6 @@ async fn ensure_input_in_scene(
                         "Verifique se o dispositivo de áudio ainda está conectado.",
                     )
                 })?;
-        } else {
-            tracing::warn!(
-                module = "obs",
-                "Fonte '{}' existente é do tipo '{}', esperado '{}'; mantendo fonte atual.",
-                source_name,
-                existing.kind,
-                kind
-            );
         }
     } else {
         client
@@ -128,6 +151,17 @@ pub async fn ensure_scene_audio_sources(
     } else if has("pulse_output_capture") {
         let device_id = if game_only && isolated_sink_active {
             SESHREEL_MONITOR_SOURCE
+        } else if game_only {
+            if config.fallback_to_desktop_audio {
+                tracing::warn!(
+                    module = "obs",
+                    "Fallback opcional para áudio do desktop ativado porque o sink isolado não pôde ser criado."
+                );
+                "default"
+            } else {
+                // Privacy first: NEVER silently switch to "default" desktop audio.
+                SESHREEL_MONITOR_SOURCE
+            }
         } else {
             "default"
         };
@@ -146,6 +180,7 @@ pub async fn ensure_scene_audio_sources(
 
     let mut configured = false;
     if let Some((kind, settings)) = audio_spec {
+        let force_recreate = game_only && isolated_sink_active && kind == "pulse_output_capture";
         ensure_input_in_scene(
             client,
             scene_name,
@@ -153,6 +188,7 @@ pub async fn ensure_scene_audio_sources(
             kind,
             settings,
             false,
+            force_recreate,
         )
         .await?;
         configured = true;
@@ -206,6 +242,7 @@ pub async fn ensure_scene_audio_sources(
                 DEFAULT_MIC_SOURCE_NAME,
                 kind,
                 serde_json::json!({ "device_id": device_id }),
+                false,
                 false,
             )
             .await?;

@@ -4,6 +4,7 @@ mod lifecycle;
 mod recording;
 mod recovery;
 mod storage_loop;
+mod test_recording;
 mod youtube_auth;
 
 use async_trait::async_trait;
@@ -11,7 +12,8 @@ use chrono::{DateTime, Utc};
 use lifecycle::InFlightGuard;
 use seshreel_core::{
     AppError, AppMode, AppStorageStatus, DiskStatus, ImportVideoOptions, LiveRecordingStatus,
-    NotificationConfig, SecretStore, TriggerMode, YoutubeAuthStatus,
+    NotificationConfig, RecoverableRecording, SecretStore, TestRecordingResult, TriggerMode,
+    YoutubeAuthStatus,
 };
 use seshreel_db::Database;
 use seshreel_obs::{ObsProcessManager, ObsWsClient};
@@ -287,5 +289,13 @@ impl CoordinatorHandle for SessionCoordinator {
 
     async fn disconnect_youtube(&self) -> Result<(), AppError> {
         self.perform_disconnect_youtube().await
+    }
+
+    async fn test_obs_recording(&self) -> Result<TestRecordingResult, AppError> {
+        self.perform_test_obs_recording().await
+    }
+
+    async fn scan_recoverable_recordings(&self) -> Result<Vec<RecoverableRecording>, AppError> {
+        self.scan_recoverable_recordings().await
     }
 }
