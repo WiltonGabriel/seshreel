@@ -2,6 +2,7 @@ mod finalize;
 mod import;
 mod lifecycle;
 mod recording;
+mod recovery;
 mod storage_loop;
 mod youtube_auth;
 
@@ -9,8 +10,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use lifecycle::InFlightGuard;
 use seshreel_core::{
-    AppError, AppMode, AppStorageStatus, DiskStatus, EpisodeState, ImportVideoOptions,
-    LiveRecordingStatus, NotificationConfig, SecretStore, TriggerMode, YoutubeAuthStatus,
+    AppError, AppMode, AppStorageStatus, DiskStatus, ImportVideoOptions, LiveRecordingStatus,
+    NotificationConfig, SecretStore, TriggerMode, YoutubeAuthStatus,
 };
 use seshreel_db::Database;
 use seshreel_obs::{ObsProcessManager, ObsWsClient};
@@ -86,51 +87,6 @@ impl SessionCoordinator {
 
     pub fn set_self_arc(self: &Arc<Self>) {
         let _ = self.self_weak.set(Arc::downgrade(self));
-    }
-
-    /// Startup crash recovery: restores/unloads any orphaned `seshreel_game_sink`, closes leftover
-    /// `recording` sessions, and marks interrupted `processing`/`uploading` episodes as failed
-    /// (preserving `awaiting_review`/`paused_quota`).
-    pub fn recover_stale_sessions(&self) {
-        std::thread::spawn(|| {
-            seshreel_obs::cleanup_orphaned_game_sink();
-        });
-
-        if let Ok(stale) = self.db.sessions().find_recording_sessions() {
-            for session in stale {
-                let err = AppError::system(
-                    "recovered_after_crash",
-                    "Sessão interrompida antes do encerramento normal (possível reinício ou crash)",
-                    "Verifique o arquivo bruto na pasta de gravação do OBS.",
-                );
-                let _ = self.db.sessions().mark_failed(&session.id, &err);
-                tracing::warn!(
-                    module = "system",
-                    session_id = %session.id,
-                    error_code = %err.code,
-                    suggested_action = %err.suggested_action,
-                    "Sessão anterior marcada para recuperação no boot."
-                );
-            }
-        }
-
-        if let Ok(queued) = self.db.episodes().list_queue() {
-            for ep in queued {
-                let is_in_flight = matches!(ep.state, EpisodeState::Processing | EpisodeState::Uploading);
-                let is_paused = matches!(
-                    ep.substate.as_deref(),
-                    Some("awaiting_review") | Some("paused_quota")
-                );
-                if is_in_flight && !is_paused {
-                    let err = AppError::system(
-                        "recovered_after_crash",
-                        "Processamento interrompido antes de concluir (reinício ou fechamento do app)",
-                        "Clique em Retentar para continuar.",
-                    );
-                    let _ = self.db.episodes().mark_failed(&ep.id, &err);
-                }
-            }
-        }
     }
 
     pub async fn invalidate_storage_cache(&self) {

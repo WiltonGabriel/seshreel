@@ -88,6 +88,15 @@ impl SessionCoordinator {
             game_override.unwrap_or(cfg.rules.start_delay_secs)
         };
 
+        // Avoid cancelling and resetting an active countdown for the exact same game
+        // (e.g. simultaneous `cli_wrapper` + `watcher` start events).
+        {
+            let pguard = self.pending_start.lock().await;
+            if pguard.as_ref().is_some_and(|p| p.game_id == game_id) {
+                return Ok("pending_delay".to_string());
+            }
+        }
+
         // Cancel any previous pending countdown cleanly.
         if let Some(mut prev) = self.pending_start.lock().await.take()
             && let Some(tx) = prev.cancel_tx.take()

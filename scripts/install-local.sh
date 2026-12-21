@@ -99,9 +99,19 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 
 if [[ "$NO_LAUNCH" -eq 0 && ( -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" ) ]]; then
-  nohup "$BIN_DIR/seshreel-desktop" --minimized >/dev/null 2>&1 &
-  disown || true
-  echo "[seshreel] Relaunched in background (--minimized)."
+  if command -v systemd-run >/dev/null 2>&1 && (systemctl --user is-system-running >/dev/null 2>&1 || systemctl --user status >/dev/null 2>&1); then
+    systemctl --user stop seshreel-desktop.service 2>/dev/null || true
+    systemctl --user reset-failed seshreel-desktop.service 2>/dev/null || true
+    systemd-run --user --unit=seshreel-desktop --collect --description="SeshReel Desktop" "$BIN_DIR/seshreel-desktop" --minimized >/dev/null 2>&1
+    echo "[seshreel] Relaunched via systemd-run --user (seshreel-desktop.service)."
+  elif command -v setsid >/dev/null 2>&1; then
+    setsid -f "$BIN_DIR/seshreel-desktop" --minimized >/dev/null 2>&1
+    echo "[seshreel] Relaunched detached via setsid (--minimized)."
+  else
+    nohup "$BIN_DIR/seshreel-desktop" --minimized >/dev/null 2>&1 &
+    disown || true
+    echo "[seshreel] Relaunched in background (--minimized)."
+  fi
 fi
 
 echo "[seshreel] Installed:"

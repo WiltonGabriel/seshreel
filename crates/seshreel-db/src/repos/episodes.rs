@@ -426,6 +426,17 @@ impl EpisodesRepo {
             Ok(())
         })
     }
+
+    pub fn exists_by_source_path(&self, path: &str) -> Result<bool, AppError> {
+        self.db.with_conn(|conn| {
+            let exists: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM episodes WHERE source_file_path = ?1)",
+                [path],
+                |row| row.get(0),
+            )?;
+            Ok(exists)
+        })
+    }
 }
 
 fn map_episode_row(row: &Row<'_>) -> Result<Episode, rusqlite::Error> {
