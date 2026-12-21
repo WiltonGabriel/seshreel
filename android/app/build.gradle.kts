@@ -13,8 +13,8 @@ android {
         applicationId = "io.seshreel.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.1.0-beta.3"
+        versionCode = 4
+        versionName = "0.1.0-beta.4"
         vectorDrawables {
             useSupportLibrary = true
         }

@@ -7,7 +7,7 @@
 
 Aplicativo **open source (GNU AGPLv3)** para **Linux, Windows e Android** que grava sessões automaticamente via **OBS Studio**, edita vídeos com FFmpeg (Desktop) ou Media3 Transformer (Android), gera títulos/descrições/capítulos e capas profissionais com IA e publica de forma segura no **YouTube** (sempre **Privado** ou **Não listado**).
 
-> **Versão atual:** **`v0.1.0-beta.3`** (beta pública — Desktop Linux/Windows + Android).
+> **Versão atual:** **`v0.1.0-beta.4`** (beta pública — Desktop Linux/Windows + Android).
 
 ## Plataformas
 

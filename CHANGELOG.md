@@ -4,6 +4,18 @@ Todas as mudanças relevantes do **SeshReel** são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto adota [Semantic Versioning](https://semver.org/lang/pt-BR/) (`MAJOR.MINOR.PATCH`, com pré-releases `-alpha.N`, `-beta.N`, `-rc.N`).
 
+## [0.1.0-beta.4] - 2026-12-20
+
+### Desktop (Linux e Windows)
+- **Correção definitiva do áudio isolado (`Só o jogo`) com privacidade garantida:** o sink isolado (`seshreel_game_sink`) agora é criado **antes** de o OBS abrir (com espera de 250 ms para o PipeWire expor o `.monitor`) e a fonte `SeshReel Audio` é recriada limpa ao iniciar a gravação — evitando gravações mudas por `pulse-input` preso a um stream antigo.
+- **Fallback para áudio do desktop opt-in (`fallback_to_desktop_audio`, padrão desligado):** o SeshReel nunca vaza o som geral do PC (Discord/navegador) se o isolamento falhar; em vez disso, avisa imediatamente. Quem preferir pode habilitar o fallback opcional em **Ajustes > OBS**.
+- **Watchdog de silêncio em tempo real (15s):** verifica no PipeWire se o OBS realmente conectou ao `seshreel_game_sink.monitor` (ignorando `module-loopback`), tenta 1 auto-reparo e notifica caso continue desconectado, além de avisar no log se nenhum stream do jogo for roteado após 25s.
+- **Teste rápido de gravação (5s) em Ajustes > OBS:** grava uma amostra de 5s em pasta temporária, valida resolução, tela preta (`blackdetect`), conexão do áudio isolado e pico de volume em dB (`volumedetect`), remove o arquivo temporário imediatamente e exibe o veredito.
+- **Recuperação de vídeos não enviados na Fila:** banner automático e botão **Procurar vídeos não enviados**, com seletor de App/Jogo, **Enviar pra Fila** e **Ignorar** (persistido), ignorando arquivos já rastreados (`source_file_path` e `final_file_path`). Cards da Fila agora exibem também o tamanho do arquivo.
+- **Dica de desempenho (`x264`):** leitura somente-leitura do `basic.ini` do OBS com aviso em **Ajustes > OBS** caso a gravação esteja usando CPU (`x264`).
+- **Confirmações em 2 cliques (`ConfirmButton`):** proteção contra clique acidental em **Limpar logs**, **Desconectar YouTube**, **Limpar arquivos já enviados**, **Restaurar padrão** dos prompts, **Limpar** marca d'água/logo, **Refazer Setup** e **Parar gravação** (após 1 minuto).
+- **Segurança e qualidade de vida:** alerta e guarda contra colisão de `inbox_dir` com a pasta de gravação, autonomia estimada de horas livres para gravar em **Cota**, filtro por App/Jogo + busca + botão **Copiar link** no **Histórico**, cabeçalho de diagnóstico enriquecido e logs explícitos de encerramento (bandeja, janela, `SIGINT`/`SIGTERM`, auto-exit).
+
 ## [0.1.0-beta.3] - 2026-12-20
 
 ### Desktop (Linux e Windows)
