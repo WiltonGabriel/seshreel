@@ -1,4 +1,5 @@
 use super::{YOUTUBE_PLAYLIST_ITEM_COST, YOUTUBE_THUMB_COST, YOUTUBE_VIDEO_UPLOAD_COST};
+use crate::coordinator::progress::ProcessingRegistry;
 use crate::notifications::notify_event;
 use chrono::Utc;
 use seshreel_core::{
@@ -11,6 +12,7 @@ use seshreel_destination::{
     YoutubeOAuthTokens, YoutubeUploadMetadata, refresh_access_token,
 };
 use std::path::Path;
+use std::time::Instant;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn finalize_youtube_publish(
@@ -28,6 +30,7 @@ pub(crate) async fn finalize_youtube_publish(
     size_bytes: i64,
     is_short: bool,
     privacy_override: Option<YoutubePrivacy>,
+    registry: Option<&ProcessingRegistry>,
 ) -> Result<(), AppError> {
     let today = Utc::now().format("%Y-%m-%d").to_string();
     let quota = db
@@ -112,6 +115,20 @@ pub(crate) async fn finalize_youtube_publish(
     let yt = YoutubeClient::new();
     let db_prog = db.clone();
     let ep_prog = episode_id.to_string();
+    let reg_prog = registry.cloned();
+    let upload_started = Instant::now();
+    if let Some(reg) = registry {
+        reg.update_progress(episode_id, |p| {
+            p.stage = "uploading".to_string();
+            p.percent = 0.0;
+            p.speed = None;
+            p.fps = None;
+            p.eta_secs = None;
+            p.encoder = Some("YouTube Data API v3".to_string());
+            p.output_size_bytes = size_bytes.max(0) as u64;
+        })
+        .await;
+    }
     let video_id = yt
         .upload_video_resumable(
             &tokens.access_token,
@@ -122,6 +139,33 @@ pub(crate) async fn finalize_youtube_publish(
                 let _ = db_prog
                     .episodes()
                     .update_upload_progress(&ep_prog, uploaded as i64);
+                if let Some(reg) = &reg_prog {
+                    let reg_c = reg.clone();
+                    let ep_c = ep_prog.clone();
+                    let elapsed = upload_started.elapsed().as_secs_f64().max(0.1);
+                    let total = size_bytes.max(1) as f64;
+                    let pct = ((uploaded as f64 / total) * 100.0).clamp(0.0, 100.0) as f32;
+                    let bps = uploaded as f64 / elapsed;
+                    let mbps = bps / (1024.0 * 1024.0);
+                    let eta = if bps > 100.0 {
+                        Some(((total - uploaded as f64).max(0.0) / bps).round() as u64)
+                    } else {
+                        None
+                    };
+                    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                        handle.spawn(async move {
+                            reg_c
+                                .update_progress(&ep_c, |p| {
+                                    p.stage = "uploading".to_string();
+                                    p.percent = pct;
+                                    p.speed = Some(format!("{mbps:.1} MB/s"));
+                                    p.eta_secs = eta;
+                                    p.output_size_bytes = uploaded as u64;
+                                })
+                                .await;
+                        });
+                    }
+                }
             },
         )
         .await?;

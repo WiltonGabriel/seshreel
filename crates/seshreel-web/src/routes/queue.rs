@@ -14,6 +14,7 @@ pub struct StartRecordingPayload {
 pub async fn get_queue(State(state): State<WebState>) -> Response {
     let recording = state.coordinator.live_status().await;
     let smart_pause = state.coordinator.smart_pause_status().await;
+    let progress = state.coordinator.episode_progress_map().await;
     let items = match state.db.episodes().list_queue() {
         Ok(list) => list,
         Err(e) => return app_error_response(e),
@@ -23,10 +24,125 @@ pub async fn get_queue(State(state): State<WebState>) -> Response {
         Json(serde_json::json!({
             "recording": recording,
             "smart_pause": smart_pause,
-            "items": items
+            "items": items,
+            "progress": progress
         })),
     )
         .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct StartEpisodeNowPayload {
+    #[serde(default)]
+    pub editing_preset: Option<seshreel_core::EditingPreset>,
+    #[serde(default)]
+    pub user_context: Option<String>,
+}
+
+pub async fn start_episode_now(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+    Json(payload): Json<StartEpisodeNowPayload>,
+) -> Response {
+    match state
+        .coordinator
+        .start_episode_now(&id, payload.editing_preset, payload.user_context)
+        .await
+    {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "started": true }))).into_response(),
+        Err(e) => app_error_response(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SnoozeEpisodePayload {
+    #[serde(default = "default_snooze_secs")]
+    pub extra_secs: u64,
+}
+
+fn default_snooze_secs() -> u64 {
+    60
+}
+
+pub async fn snooze_episode(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+    Json(payload): Json<SnoozeEpisodePayload>,
+) -> Response {
+    match state
+        .coordinator
+        .snooze_episode(&id, payload.extra_secs)
+        .await
+    {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "snoozed": true }))).into_response(),
+        Err(e) => app_error_response(e),
+    }
+}
+
+pub async fn skip_episode_edit(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+) -> Response {
+    match state.coordinator.skip_episode_edit(&id).await {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "skipped": true }))).into_response(),
+        Err(e) => app_error_response(e),
+    }
+}
+
+pub async fn toggle_episode_pause(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+) -> Response {
+    match state.coordinator.toggle_episode_pause(&id).await {
+        Ok(paused) => (StatusCode::OK, Json(serde_json::json!({ "paused": paused }))).into_response(),
+        Err(e) => app_error_response(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct DiscardEpisodePayload {
+    #[serde(default)]
+    pub delete_file: bool,
+}
+
+pub async fn discard_episode(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+    Json(payload): Json<DiscardEpisodePayload>,
+) -> Response {
+    match state
+        .coordinator
+        .discard_episode(&id, payload.delete_file)
+        .await
+    {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "discarded": true }))).into_response(),
+        Err(e) => app_error_response(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct OpenEpisodeFilePayload {
+    #[serde(default = "default_open_kind")]
+    pub kind: String,
+}
+
+fn default_open_kind() -> String {
+    "source".to_string()
+}
+
+pub async fn open_episode_file(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+    Json(payload): Json<OpenEpisodeFilePayload>,
+) -> Response {
+    match state
+        .coordinator
+        .open_episode_file(&id, &payload.kind)
+        .await
+    {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "opened": true }))).into_response(),
+        Err(e) => app_error_response(e),
+    }
 }
 
 #[derive(Deserialize)]

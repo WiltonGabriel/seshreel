@@ -156,6 +156,45 @@ pub async fn ensure_game_capture_scene(
         .unwrap_or(DEFAULT_SCENE_NAME)
         .to_string();
 
+    if config.use_isolated_collection {
+        let col_name = config
+            .scene_collection_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("SeshReel")
+            .to_string();
+        if let Ok(cols) = client.scene_collections().list().await {
+            if !cols.current.eq_ignore_ascii_case(&col_name) {
+                let exists = cols
+                    .collections
+                    .iter()
+                    .any(|c| c.eq_ignore_ascii_case(&col_name));
+                let switch_res = if exists {
+                    client.scene_collections().set_current(&col_name).await
+                } else {
+                    client.scene_collections().create(&col_name).await
+                };
+                match switch_res {
+                    Ok(()) => {
+                        tracing::info!(
+                            module = "obs",
+                            "Coleção de cenas isolada '{col_name}' ativada no OBS ({}).",
+                            if exists { "existente" } else { "criada" }
+                        );
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            module = "obs",
+                            "Não foi possível ativar coleção isolada '{col_name}': {e}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     let kinds = client.inputs().list_kinds(false).await.map_err(|e| {
         AppError::obs(
             "obs_kinds_failed",
@@ -202,7 +241,17 @@ pub async fn ensure_game_capture_scene(
 
     let mut created_source = false;
     let source_name = DEFAULT_SOURCE_NAME.to_string();
-    if !inputs.iter().any(|i| i.id.name == source_name) {
+    let existing_source = inputs.iter().find(|i| i.id.name == source_name);
+    let needs_recreate = existing_source
+        .is_some_and(|i| i.kind != capture_kind && i.unversioned_kind != capture_kind);
+    if needs_recreate {
+        let _ = client
+            .inputs()
+            .remove(obws::requests::inputs::InputId::Name(&source_name))
+            .await;
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
+    if existing_source.is_none() || needs_recreate {
         let settings = serde_json::json!({});
         client
             .inputs()
@@ -259,12 +308,40 @@ pub async fn ensure_game_capture_scene(
             .await;
     }
 
-    let note = if capture_kind == "pipewire-window-capture-source" {
-        Some("Fonte de janela PipeWire criada. No Linux Wayland, para captura 100% automática sem janela de seleção, instale obs-vkcapture.".to_string())
+    let pw_leftovers: Vec<String> = inputs
+        .iter()
+        .filter(|i| {
+            matches!(
+                i.unversioned_kind.as_str(),
+                "pipewire-screen-capture-source"
+                    | "pipewire-window-capture-source"
+                    | "pipewire-desktop-capture-source"
+            ) || matches!(
+                i.kind.as_str(),
+                "pipewire-screen-capture-source"
+                    | "pipewire-window-capture-source"
+                    | "pipewire-desktop-capture-source"
+            )
+        })
+        .map(|i| i.id.name.clone())
+        .collect();
+
+    let mut note_parts = Vec::new();
+    if capture_kind == "pipewire-window-capture-source" {
+        note_parts.push("Fonte de janela PipeWire criada. No Linux Wayland, para captura 100% automática sem janela de seleção, instale obs-vkcapture.".to_string());
     } else if capture_kind == "game_capture" {
-        Some("Fonte Game Capture criada: captura exclusivamente a janela do jogo em foco.".to_string())
-    } else {
+        note_parts.push("Fonte Game Capture criada: captura exclusivamente a janela do jogo em foco.".to_string());
+    }
+    if !pw_leftovers.is_empty() {
+        note_parts.push(format!(
+            "Aviso: a coleção ativa ainda contém fonte(s) PipeWire ({}), que podem abrir o popup de compartilhamento no Wayland.",
+            pw_leftovers.join(", ")
+        ));
+    }
+    let note = if note_parts.is_empty() {
         None
+    } else {
+        Some(note_parts.join(" "))
     };
 
     let _ = client.disconnect().await;

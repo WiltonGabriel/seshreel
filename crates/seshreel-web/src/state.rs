@@ -3,11 +3,12 @@ use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use seshreel_core::{
-    AppError, AppStorageStatus, DiskStatus, ImportVideoOptions, LiveRecordingStatus,
-    RecoverableRecording, SecretStore, TestRecordingResult, YoutubeAuthStatus,
+    AppError, AppStorageStatus, DiskStatus, EditingPreset, EpisodeLiveProgress, ImportVideoOptions,
+    LiveRecordingStatus, RecoverableRecording, SecretStore, TestRecordingResult, YoutubeAuthStatus,
 };
 use seshreel_db::Database;
 use seshreel_logging::LogHandle;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -120,6 +121,36 @@ pub trait CoordinatorHandle: Send + Sync {
     }
     async fn scan_recoverable_recordings(&self) -> Result<Vec<RecoverableRecording>, AppError> {
         Ok(Vec::new())
+    }
+    async fn episode_progress_map(&self) -> HashMap<String, EpisodeLiveProgress> {
+        HashMap::new()
+    }
+    async fn start_episode_now(
+        &self,
+        _episode_id: &str,
+        _editing_preset: Option<EditingPreset>,
+        _user_context: Option<String>,
+    ) -> Result<(), AppError> {
+        Ok(())
+    }
+    async fn snooze_episode(&self, _episode_id: &str, _extra_secs: u64) -> Result<(), AppError> {
+        Ok(())
+    }
+    async fn skip_episode_edit(&self, _episode_id: &str) -> Result<(), AppError> {
+        Ok(())
+    }
+    async fn toggle_episode_pause(&self, _episode_id: &str) -> Result<bool, AppError> {
+        Ok(false)
+    }
+    async fn discard_episode(
+        &self,
+        _episode_id: &str,
+        _delete_file: bool,
+    ) -> Result<(), AppError> {
+        Ok(())
+    }
+    async fn open_episode_file(&self, _episode_id: &str, _kind: &str) -> Result<(), AppError> {
+        Ok(())
     }
 }
 

@@ -48,8 +48,14 @@ pub async fn get_system_info(
         tokio::task::spawn_blocking(detect_media_tools)
             .await
             .unwrap_or((false, false));
+    let obs_cfg = state.db.settings().load_config().unwrap_or_default().obs;
     let obs_encoder_hint =
         tokio::task::spawn_blocking(seshreel_obs::detect_obs_software_encoder_hint)
+            .await
+            .ok()
+            .flatten();
+    let obs_pipewire_hint =
+        tokio::task::spawn_blocking(move || seshreel_obs::detect_obs_pipewire_warning(&obs_cfg))
             .await
             .ok()
             .flatten();
@@ -62,6 +68,7 @@ pub async fn get_system_info(
         ffmpeg_available,
         ffprobe_available,
         obs_encoder_hint,
+        obs_pipewire_hint,
     })
 }
 

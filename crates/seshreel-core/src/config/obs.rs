@@ -1,5 +1,13 @@
 use serde::{Deserialize, Serialize};
 
+fn default_use_isolated_collection() -> bool {
+    cfg!(target_os = "linux")
+}
+
+fn default_scene_collection_name() -> Option<String> {
+    Some("SeshReel".to_string())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ObsConfig {
@@ -11,6 +19,10 @@ pub struct ObsConfig {
     pub launch_args: Vec<String>,
     pub respect_manual_recording: bool,
     pub capture_scene: Option<String>,
+    #[serde(default = "default_use_isolated_collection")]
+    pub use_isolated_collection: bool,
+    #[serde(default = "default_scene_collection_name")]
+    pub scene_collection_name: Option<String>,
     pub auto_switch_scene: bool,
     pub capture_mode: String,
     pub auto_fit_canvas: bool,
@@ -31,6 +43,8 @@ impl Default for ObsConfig {
             launch_args: vec!["--minimize-to-tray".to_string()],
             respect_manual_recording: true,
             capture_scene: Some("SeshReel".to_string()),
+            use_isolated_collection: cfg!(target_os = "linux"),
+            scene_collection_name: Some("SeshReel".to_string()),
             auto_switch_scene: true,
             capture_mode: "auto".to_string(),
             auto_fit_canvas: true,

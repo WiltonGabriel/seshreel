@@ -5,6 +5,7 @@ export type DestinationMode = 'local' | 'youtube';
 export type AppMode = 'obs' | 'creator' | 'both';
 export type YoutubePrivacy = 'private' | 'unlisted' | 'public';
 export type StorageLimitAction = 'warn' | 'pause' | 'cleanup_uploaded';
+export type PostRecordEditMode = 'auto_delay' | 'wait_confirmation';
 export type VideoFormatOverride = 'auto' | 'short' | 'long';
 export type UploadProcessingMode = 'raw' | 'ready' | 'edit_only';
 export type AppKind = 'game' | 'app';
@@ -55,6 +56,23 @@ export interface SystemDiagnosticsInfo {
   ffmpeg_available: boolean;
   ffprobe_available: boolean;
   obs_encoder_hint?: string | null;
+  obs_pipewire_hint?: string | null;
+}
+
+export interface EpisodeLiveProgress {
+  episode_id: string;
+  stage: string;
+  percent: number;
+  speed: string | null;
+  fps: number | null;
+  eta_secs: number | null;
+  encoder: string | null;
+  output_size_bytes: number;
+  paused_by_user: boolean;
+  paused_by_game: boolean;
+  wait_remaining_secs: number | null;
+  awaiting_confirmation: boolean;
+  logs: string[];
 }
 
 export interface TestRecordingResult {
@@ -208,8 +226,13 @@ export interface DailyQuotaSummary {
 
 export interface EditingConfig {
   preset: EditingPreset;
+  game_editing_preset?: EditingPreset | null;
   trim_silence_edges: boolean;
   cut_middle_pauses: boolean;
+  cut_afk_freeze?: boolean;
+  afk_min_secs?: number;
+  use_hw_accel?: boolean;
+  max_cpu_threads?: number;
   silence_noise_db: number;
   min_silence_secs: number;
   normalize_audio: boolean;
@@ -259,6 +282,8 @@ export interface AppConfig {
     launch_args: string[];
     respect_manual_recording: boolean;
     capture_scene: string | null;
+    use_isolated_collection?: boolean;
+    scene_collection_name?: string | null;
     auto_switch_scene: boolean;
     capture_mode: string;
     auto_fit_canvas: boolean;
@@ -272,6 +297,11 @@ export interface AppConfig {
     short_tail_merge_mins: number;
     min_session_discard_secs: number;
     start_delay_secs?: number;
+    post_record_edit_mode?: PostRecordEditMode;
+    edit_start_delay_secs?: number;
+    notify_on_edit_start?: boolean;
+    focus_window_on_record_end?: boolean;
+    pre_upload_health_check?: boolean;
     disk_guard_min_gb: number;
     max_app_storage_gb: number;
     max_app_storage_action: StorageLimitAction;

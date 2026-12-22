@@ -151,9 +151,44 @@
 
   <!-- Video Editing -->
   <div class="flex flex-col gap-3">
-    <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
-      Edição de vídeo automática (padrão / longos)
-    </span>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
+        Edição de vídeo automática (padrão / longos)
+      </span>
+      <div class="flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          onclick={() => {
+            draft.editing.game_editing_preset = 'none';
+            draft.editing.cut_afk_freeze = true;
+            draft.editing.afk_min_secs = 120;
+            draft.editing.use_hw_accel = true;
+            draft.editing.subtitles_enabled = false;
+            draft.thumbnail.style = 'episode';
+          }}
+          class="sr-spring cursor-pointer rounded-full px-3 py-1 text-[10px] font-semibold"
+          style="background: var(--sr-surface-high); color: var(--sr-text)"
+        >
+          Perfil Gamer (leve)
+        </button>
+        <button
+          type="button"
+          onclick={() => {
+            draft.editing.preset = 'polished';
+            draft.editing.trim_silence_edges = true;
+            draft.editing.cut_middle_pauses = true;
+            draft.editing.normalize_audio = true;
+            draft.editing.lower_third_enabled = true;
+            draft.thumbnail.style = 'editorial';
+            draft.rules.review_before_publish = true;
+          }}
+          class="sr-spring cursor-pointer rounded-full px-3 py-1 text-[10px] font-semibold"
+          style="background: var(--sr-surface-high); color: var(--sr-text)"
+        >
+          Perfil Criador / Político
+        </button>
+      </div>
+    </div>
 
     <div class="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
       {#each editPresets as p}
@@ -171,7 +206,26 @@
       {/each}
     </div>
 
-    {#if draft.editing.preset !== 'none'}
+    <label class="grid gap-1.5 rounded-2xl p-3.5 text-xs" style="background: var(--sr-surface-low); color: var(--sr-text-muted)">
+      <span class="sr-font-display font-semibold" style="color: var(--sr-text)">Edição padrão só para Jogos (OBS)</span>
+      <select
+        value={draft.editing.game_editing_preset ?? ''}
+        onchange={(e) => {
+          const val = (e.currentTarget as HTMLSelectElement).value;
+          draft.editing.game_editing_preset = val ? (val as EditingPreset) : null;
+        }}
+        class="rounded-xl px-3 py-2 text-xs outline-none"
+        style="background: var(--sr-surface-high); border: 1px solid var(--sr-border); color: var(--sr-text)"
+      >
+        <option value="">Usar mesmo padrão global</option>
+        <option value="none">Nenhuma (mais rápido, mantém vídeo intacto)</option>
+        <option value="basic">Básica (cópia direta só ajustando áudio + AFK opcional)</option>
+        <option value="polished">Polida</option>
+        <option value="ai_directed">Assistida por IA</option>
+      </select>
+    </label>
+
+    {#if draft.editing.preset !== 'none' || (draft.editing.game_editing_preset && draft.editing.game_editing_preset !== 'none')}
       <div class="grid gap-3 sm:grid-cols-2">
         <div class="flex items-center justify-between rounded-2xl p-3.5" style="background: var(--sr-surface-low)">
           <span class="text-xs">Cortar silêncio no início e fim</span>
@@ -182,7 +236,7 @@
           />
         </div>
         <div class="flex items-center justify-between rounded-2xl p-3.5" style="background: var(--sr-surface-low)">
-          <span class="text-xs">Normalizar volume da voz (LUFS)</span>
+          <span class="text-xs">Normalizar volume (LUFS · usa cópia direta sem re-encodar vídeo)</span>
           <ToggleSwitch
             checked={draft.editing.normalize_audio}
             label="Normalizar áudio"
@@ -205,6 +259,80 @@
             onChange={(v) => (draft.editing.denoise_audio = v)}
           />
         </div>
+      </div>
+
+      <!-- AFK / static screen cut -->
+      <div class="flex flex-col gap-2.5 rounded-2xl p-4" style="background: var(--sr-surface-low); border: 1px solid var(--sr-border)">
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <span class="sr-font-display block text-xs font-semibold">Cortar tela parada / AFK (freezedetect)</span>
+            <span class="text-[11px]" style="color: var(--sr-text-muted)">
+              Ideal para jogos: não corta gameplay normal, só remove trechos longos parado no menu ou pausa.
+            </span>
+          </div>
+          <ToggleSwitch
+            checked={draft.editing.cut_afk_freeze ?? false}
+            label="Cortar tela parada / AFK"
+            onChange={(v) => (draft.editing.cut_afk_freeze = v)}
+          />
+        </div>
+        {#if draft.editing.cut_afk_freeze}
+          <div class="flex flex-wrap items-center gap-2 text-xs" style="color: var(--sr-text-muted)">
+            <span>Tempo mínimo parado (s):</span>
+            <input
+              type="number"
+              min="15"
+              max="3600"
+              value={draft.editing.afk_min_secs ?? 120}
+              oninput={(e) => {
+                draft.editing.afk_min_secs = Math.max(15, Number((e.currentTarget as HTMLInputElement).value) || 120);
+              }}
+              class="sr-font-mono w-24 rounded-xl px-3 py-1.5 text-xs outline-none"
+              style="background: var(--sr-surface-high); border: 1px solid var(--sr-border); color: var(--sr-text)"
+            />
+            {#each [60, 120, 300] as preset}
+              <button
+                type="button"
+                onclick={() => (draft.editing.afk_min_secs = preset)}
+                class="cursor-pointer rounded-full px-2.5 py-0.5 text-[10px] font-semibold"
+                style={(draft.editing.afk_min_secs ?? 120) === preset
+                  ? 'background: var(--sr-accent); color: #fff;'
+                  : 'background: var(--sr-surface-high); color: var(--sr-text-muted);'}
+              >
+                {preset < 120 ? `${preset}s` : `${preset / 60} min`}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
+      <!-- Performance -->
+      <div class="grid gap-3 rounded-2xl p-4 sm:grid-cols-2" style="background: var(--sr-surface-low); border: 1px solid var(--sr-border)">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <span class="sr-font-display block text-xs font-semibold">Usar GPU na edição</span>
+            <span class="text-[11px]" style="color: var(--sr-text-muted)">VAAPI / NVENC / AMF com fallback automático para CPU.</span>
+          </div>
+          <ToggleSwitch
+            checked={draft.editing.use_hw_accel ?? true}
+            label="Usar GPU na edição"
+            onChange={(v) => (draft.editing.use_hw_accel = v)}
+          />
+        </div>
+        <label class="grid gap-1 text-xs" style="color: var(--sr-text-muted)">
+          <span class="sr-font-display font-semibold" style="color: var(--sr-text)">Limite de threads CPU (0 = suave / metade)</span>
+          <input
+            type="number"
+            min="0"
+            max="64"
+            value={draft.editing.max_cpu_threads ?? 0}
+            oninput={(e) => {
+              draft.editing.max_cpu_threads = Math.max(0, Number((e.currentTarget as HTMLInputElement).value) || 0);
+            }}
+            class="sr-font-mono rounded-xl px-3 py-1.5 text-xs outline-none"
+            style="background: var(--sr-surface-high); border: 1px solid var(--sr-border); color: var(--sr-text)"
+          />
+        </label>
       </div>
 
       <!-- Optional watermark -->

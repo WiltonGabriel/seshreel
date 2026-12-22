@@ -90,6 +90,7 @@ async fn main() {
         paths.data_dir.clone(),
     ));
     coordinator.set_self_arc();
+    coordinator.set_focus_tx(focus_tx.clone());
     coordinator.recover_stale_sessions();
     let _disk_guard = coordinator.clone().spawn_disk_guard_loop();
     let _auto_exit = coordinator.clone().spawn_auto_exit_loop();
@@ -207,6 +208,12 @@ async fn main() {
             commands::retry_episode,
             commands::publish_without_ai,
             commands::approve_episode,
+            commands::start_episode_now,
+            commands::snooze_episode,
+            commands::skip_episode_edit,
+            commands::toggle_episode_pause,
+            commands::discard_episode,
+            commands::open_episode_file,
             commands::get_history,
             commands::get_quota,
             commands::get_logs,
@@ -233,13 +240,56 @@ async fn main() {
             commands::save_diagnostics_to_path,
         ])
         .setup(move |app| {
-            let available = tray::setup_tray(app.handle()).is_ok();
+            let tray_handle = tray::setup_tray(app.handle()).ok();
+            let available = tray_handle.is_some();
             tray_ok_setup.store(available, std::sync::atomic::Ordering::Relaxed);
             if !available {
                 tracing::warn!(
                     module = "system",
                     "Ícone da bandeja indisponível neste ambiente gráfico; fechar a janela encerrará o app."
                 );
+            }
+
+            if let Some(tray) = tray_handle {
+                let tooltip_app = app.handle().clone();
+                tokio::spawn(async move {
+                    let mut ticker = tokio::time::interval(Duration::from_secs(3));
+                    loop {
+                        ticker.tick().await;
+                        let Some(state) = tooltip_app.try_state::<DesktopState>() else {
+                            continue;
+                        };
+                        let live = state.coordinator.live_status().await;
+                        let label = if live.active {
+                            format!(
+                                "SeshReel — Gravando {}",
+                                live.game_name.as_deref().unwrap_or("sessão")
+                            )
+                        } else if let Some(secs) = live.pending_start_in_secs {
+                            format!("SeshReel — Iniciando gravação ({secs}s)")
+                        } else {
+                            let progress = state.coordinator.episode_progress_map().await;
+                            if let Some(p) = progress.values().next() {
+                                if p.awaiting_confirmation {
+                                    "SeshReel — Aguardando confirmação para editar".to_string()
+                                } else if let Some(rem) = p.wait_remaining_secs {
+                                    format!("SeshReel — Edição em {rem}s")
+                                } else if p.stage == "uploading" {
+                                    format!("SeshReel — Enviando {:.0}%", p.percent)
+                                } else if p.paused_by_game || p.paused_by_user {
+                                    "SeshReel — Edição pausada".to_string()
+                                } else if p.stage == "editing" || p.stage == "subtitling" {
+                                    format!("SeshReel — Editando {:.0}%", p.percent)
+                                } else {
+                                    "SeshReel — Processando...".to_string()
+                                }
+                            } else {
+                                "SeshReel — Pronto".to_string()
+                            }
+                        };
+                        let _ = tray.set_tooltip(Some(label));
+                    }
+                });
             }
 
             if start_minimized

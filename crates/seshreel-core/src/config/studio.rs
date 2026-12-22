@@ -72,12 +72,30 @@ impl ThumbnailStyle {
     }
 }
 
+fn default_afk_min_secs() -> u32 {
+    120
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EditingConfig {
     pub preset: EditingPreset,
+    #[serde(default)]
+    pub game_editing_preset: Option<EditingPreset>,
     pub trim_silence_edges: bool,
     pub cut_middle_pauses: bool,
+    #[serde(default)]
+    pub cut_afk_freeze: bool,
+    #[serde(default = "default_afk_min_secs")]
+    pub afk_min_secs: u32,
+    #[serde(default = "default_true")]
+    pub use_hw_accel: bool,
+    #[serde(default)]
+    pub max_cpu_threads: u32,
     pub silence_noise_db: i32,
     pub min_silence_secs: f32,
     pub normalize_audio: bool,
@@ -105,8 +123,13 @@ impl Default for EditingConfig {
     fn default() -> Self {
         Self {
             preset: EditingPreset::None,
+            game_editing_preset: None,
             trim_silence_edges: true,
             cut_middle_pauses: false,
+            cut_afk_freeze: false,
+            afk_min_secs: 120,
+            use_hw_accel: true,
+            max_cpu_threads: 0,
             silence_noise_db: -35,
             min_silence_secs: 1.2,
             normalize_audio: true,

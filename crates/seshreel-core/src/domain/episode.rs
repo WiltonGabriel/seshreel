@@ -40,6 +40,8 @@ pub struct EpisodeProcessingOverrides {
     pub privacy_override: Option<YoutubePrivacy>,
     #[serde(default)]
     pub review_before_publish: Option<bool>,
+    #[serde(default)]
+    pub editing_preset_override: Option<crate::config::EditingPreset>,
 }
 
 impl Default for EpisodeProcessingOverrides {
@@ -52,6 +54,7 @@ impl Default for EpisodeProcessingOverrides {
             skip_thumbnail: false,
             privacy_override: None,
             review_before_publish: None,
+            editing_preset_override: None,
         }
     }
 }
@@ -118,6 +121,7 @@ impl ImportVideoOptions {
             skip_thumbnail: self.skip_thumbnail,
             privacy_override: self.privacy_override,
             review_before_publish: self.review_before_publish,
+            editing_preset_override: None,
         }
     }
 }

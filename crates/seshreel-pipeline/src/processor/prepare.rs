@@ -1,16 +1,20 @@
 use super::{MAX_AI_AUDIO_BYTES, pending_video_path};
+use crate::coordinator::progress::ProcessingRegistry;
+use crate::notifications::notify_event;
 use seshreel_ai::{format_srt, generate_edit_plan, transcribe_audio_to_cues};
 use seshreel_core::{
     AiEditPlanRequest, AppConfig, AppError, AppMode, EditingPreset, Episode,
-    EpisodeProcessingOverrides, EpisodeState, Game, UploadProcessingMode,
+    EpisodeProcessingOverrides, EpisodeState, Game, SecretStore, UploadProcessingMode,
 };
 use seshreel_db::Database;
 use seshreel_media::{
-    ExtractedFrame, VideoProbe, apply_video_editing, burn_subtitles_into_video, detect_is_short,
-    detect_silences, extract_ai_audio, extract_frames, probe_video,
+    ExtractedFrame, FfmpegRunHooks, VideoProbe, apply_video_editing_with_hooks,
+    burn_subtitles_into_video_with_hooks, detect_is_short, detect_silences, extract_ai_audio,
+    extract_frames, probe_video,
 };
 use seshreel_watcher::check_smart_pause;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) struct PreparedMedia {
@@ -22,9 +26,104 @@ pub(crate) struct PreparedMedia {
     pub tmp_dir: PathBuf,
 }
 
+async fn build_hooks(
+    registry: Option<&ProcessingRegistry>,
+    episode_id: &str,
+    stage: &str,
+) -> Option<FfmpegRunHooks> {
+    let reg = registry?.clone();
+    let cancel_rx = reg.reset_cancel(episode_id).await;
+    reg.update_progress(episode_id, |p| {
+        p.stage = stage.to_string();
+        p.percent = 0.0;
+        p.speed = None;
+        p.fps = None;
+        p.eta_secs = None;
+    })
+    .await;
+
+    let ep_pid = episode_id.to_string();
+    let reg_pid = reg.clone();
+    let on_pid = Arc::new(move |pid: u32| {
+        let r = reg_pid.clone();
+        let e = ep_pid.clone();
+        if let Ok(h) = tokio::runtime::Handle::try_current() {
+            h.spawn(async move { r.set_pid(&e, pid).await });
+        }
+    });
+
+    let ep_prog = episode_id.to_string();
+    let reg_prog = reg.clone();
+    let on_progress = Arc::new(move |u: seshreel_media::FfmpegProgressUpdate| {
+        let r = reg_prog.clone();
+        let e = ep_prog.clone();
+        if let Ok(h) = tokio::runtime::Handle::try_current() {
+            h.spawn(async move {
+                r.update_progress(&e, |p| {
+                    p.percent = u.percent;
+                    p.speed = u.speed;
+                    p.fps = u.fps;
+                    p.eta_secs = u.eta_secs;
+                    if u.output_size_bytes > 0 {
+                        p.output_size_bytes = u.output_size_bytes;
+                    }
+                })
+                .await;
+            });
+        }
+    });
+
+    let ep_log = episode_id.to_string();
+    let reg_log = reg;
+    let on_log_line = Arc::new(move |line: String| {
+        let r = reg_log.clone();
+        let e = ep_log.clone();
+        if let Ok(h) = tokio::runtime::Handle::try_current() {
+            h.spawn(async move { r.push_log(&e, line).await });
+        }
+    });
+
+    Some(FfmpegRunHooks {
+        on_pid: Some(on_pid),
+        on_progress: Some(on_progress),
+        on_log_line: Some(on_log_line),
+        cancel_rx: Some(cancel_rx),
+    })
+}
+
+fn spawn_mid_edit_game_pause_guard(
+    db: &Database,
+    cfg: &AppConfig,
+    registry: Option<&ProcessingRegistry>,
+    episode_id: &str,
+) -> Option<tokio::task::JoinHandle<()>> {
+    if cfg.mode == AppMode::Creator || !cfg.rules.smart_pause_on_game {
+        return None;
+    }
+    let reg = registry?.clone();
+    let db_c = db.clone();
+    let rules_c = cfg.rules.clone();
+    let ep_id = episode_id.to_string();
+    Some(tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(4));
+        loop {
+            ticker.tick().await;
+            let games = db_c.games().list().unwrap_or_default();
+            let rules = rules_c.clone();
+            let game_running = tokio::task::spawn_blocking(move || {
+                check_smart_pause(&rules, &games, false).active_game.is_some()
+            })
+            .await
+            .unwrap_or(false);
+            reg.set_game_paused(&ep_id, game_running).await;
+        }
+    }))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn prepare_episode_media(
     db: &Database,
+    secrets: &dyn SecretStore,
     cfg: &AppConfig,
     data_dir: &Path,
     episode_id: &str,
@@ -34,6 +133,8 @@ pub(crate) async fn prepare_episode_media(
     overrides: &EpisodeProcessingOverrides,
     api_key: Option<String>,
     use_ai: bool,
+    registry: Option<&ProcessingRegistry>,
+    is_game_recording: bool,
 ) -> Result<PreparedMedia, AppError> {
     // Smart pause before heavy FFmpeg/AI work (skip game pause in Creator-only mode).
     if cfg.mode != AppMode::Creator
@@ -58,6 +159,13 @@ pub(crate) async fn prepare_episode_media(
             let _ = db
                 .episodes()
                 .update_state(episode_id, EpisodeState::Processing, Some("paused_smart"));
+            if let Some(reg) = registry {
+                reg.update_progress(episode_id, |p| {
+                    p.stage = "paused_smart".to_string();
+                    p.paused_by_game = true;
+                })
+                .await;
+            }
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
     }
@@ -67,6 +175,9 @@ pub(crate) async fn prepare_episode_media(
         .update_state(episode_id, EpisodeState::Processing, Some("probing"));
 
     let mut probe = probe_video(source_path).await?;
+    let _ = db
+        .episodes()
+        .update_media_info(episode_id, probe.duration_secs.round() as i64, probe.size_bytes as i64);
 
     let is_short = if ep.is_short {
         true
@@ -89,12 +200,18 @@ pub(crate) async fn prepare_episode_media(
 
     let effective_edit_preset = if overrides.upload_mode == UploadProcessingMode::Ready {
         EditingPreset::None
+    } else if let Some(ep_override) = overrides.editing_preset_override {
+        ep_override
     } else if is_short {
         cfg.editing
             .short_editing_preset
             .unwrap_or_else(|| game.editing_preset_override.unwrap_or(cfg.editing.preset))
+    } else if let Some(game_override) = game.editing_preset_override {
+        game_override
+    } else if is_game_recording && let Some(global_game_preset) = cfg.editing.game_editing_preset {
+        global_game_preset
     } else {
-        game.editing_preset_override.unwrap_or(cfg.editing.preset)
+        cfg.editing.preset
     };
 
     let mut working_video = source_path.to_path_buf();
@@ -104,6 +221,22 @@ pub(crate) async fn prepare_episode_media(
         let _ = db
             .episodes()
             .update_state(episode_id, EpisodeState::Processing, Some("editing"));
+
+        if cfg.rules.notify_on_edit_start {
+            notify_event(
+                &cfg.notifications,
+                secrets,
+                "SeshReel — Iniciando edição",
+                &format!(
+                    "Editando {} #{:02} ({}).",
+                    game.name,
+                    ep.episode_number,
+                    effective_edit_preset.as_str()
+                ),
+                false,
+            )
+            .await;
+        }
 
         // Extract pre-edit audio only if AI-directed editing needs it.
         let edit_plan_audio = if use_ai && effective_edit_preset == EditingPreset::AiDirected {
@@ -152,8 +285,10 @@ pub(crate) async fn prepare_episode_media(
             None
         };
 
+        let hooks = build_hooks(registry, episode_id, "editing").await;
+        let pause_guard = spawn_mid_edit_game_pause_guard(db, cfg, registry, episode_id);
         let edited_out = pending_video_path(data_dir, episode_id);
-        match apply_video_editing(
+        let edit_res = apply_video_editing_with_hooks(
             source_path,
             &edited_out,
             &probe,
@@ -161,32 +296,74 @@ pub(crate) async fn prepare_episode_media(
             effective_edit_preset,
             ai_plan.as_ref(),
             is_short,
+            hooks.as_ref(),
         )
-        .await
-        {
+        .await;
+        if let Some(h) = pause_guard {
+            h.abort();
+        }
+        if let Some(reg) = registry {
+            reg.clear_pid(episode_id).await;
+        }
+
+        match edit_res {
             Ok(outcome) if outcome.edited => {
                 working_video = outcome.output_path;
+                if let Some(reg) = registry {
+                    let enc = outcome.encoder_used.clone();
+                    reg.update_progress(episode_id, |p| {
+                        p.encoder = Some(enc);
+                        p.percent = 100.0;
+                    })
+                    .await;
+                }
                 if let Ok(p) = probe_video(&working_video).await {
                     probe = p;
                 }
                 tracing::info!(
                     module = "ffmpeg",
                     episode_id = %episode_id,
-                    "Edição aplicada ({} trecho(s) mantido(s)).",
-                    outcome.segments_kept
+                    "Edição aplicada ({} trecho(s), encoder: {}).",
+                    outcome.segments_kept,
+                    outcome.encoder_used
                 );
             }
-            Ok(_) => {
+            Ok(outcome) => {
+                if let Some(reg) = registry {
+                    let enc = outcome.encoder_used;
+                    reg.update_progress(episode_id, |p| p.encoder = Some(enc)).await;
+                }
                 edited_audio_hint = edit_plan_audio;
             }
             Err(e) => {
+                let skipped = if let Some(reg) = registry {
+                    reg.is_skip_edit(episode_id).await
+                } else {
+                    false
+                };
                 edited_audio_hint = edit_plan_audio;
-                tracing::warn!(
-                    module = "ffmpeg",
-                    episode_id = %episode_id,
-                    "Edição automática falhou ({}); prosseguindo com vídeo original.",
-                    e.root_cause
-                );
+                if skipped || e.code == "ffmpeg_cancelled" {
+                    let _ = std::fs::remove_file(&edited_out);
+                    tracing::info!(
+                        module = "ffmpeg",
+                        episode_id = %episode_id,
+                        "Edição pulada pelo usuário — prosseguindo com vídeo original."
+                    );
+                    if let Some(reg) = registry {
+                        reg.push_log(
+                            episode_id,
+                            "Edição pulada pelo usuário — usando vídeo original.".to_string(),
+                        )
+                        .await;
+                    }
+                } else {
+                    tracing::warn!(
+                        module = "ffmpeg",
+                        episode_id = %episode_id,
+                        "Edição automática falhou ({}); prosseguindo com vídeo original.",
+                        e.root_cause
+                    );
+                }
             }
         }
     }
@@ -243,7 +420,26 @@ pub(crate) async fn prepare_episode_media(
                     let srt_text = format_srt(&cues);
                     if tokio::fs::write(&srt_path, srt_text).await.is_ok() {
                         let subtitled_out = tmp_dir.join("video_subtitled.mp4");
-                        match burn_subtitles_into_video(&working_video, &srt_path, &subtitled_out, is_short).await {
+                        let hooks = build_hooks(registry, episode_id, "subtitling").await;
+                        let pause_guard =
+                            spawn_mid_edit_game_pause_guard(db, cfg, registry, episode_id);
+                        let sub_res = burn_subtitles_into_video_with_hooks(
+                            &working_video,
+                            &srt_path,
+                            &subtitled_out,
+                            is_short,
+                            probe.duration_secs,
+                            cfg.editing.max_cpu_threads,
+                            hooks.as_ref(),
+                        )
+                        .await;
+                        if let Some(h) = pause_guard {
+                            h.abort();
+                        }
+                        if let Some(reg) = registry {
+                            reg.clear_pid(episode_id).await;
+                        }
+                        match sub_res {
                             Ok(out_path) => {
                                 working_video = out_path;
                                 if let Ok(p) = probe_video(&working_video).await {
@@ -294,6 +490,15 @@ pub(crate) async fn prepare_episode_media(
     let _ = db
         .episodes()
         .update_state(episode_id, EpisodeState::Processing, Some("extracting_frames"));
+    if let Some(reg) = registry {
+        reg.update_progress(episode_id, |p| {
+            p.stage = "extracting_frames".to_string();
+            p.speed = None;
+            p.fps = None;
+            p.eta_secs = None;
+        })
+        .await;
+    }
 
     let frames_dir = tmp_dir.join("frames");
     let frames = extract_frames(

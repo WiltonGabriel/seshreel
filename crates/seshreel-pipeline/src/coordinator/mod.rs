@@ -1,6 +1,8 @@
 mod finalize;
 mod import;
 mod lifecycle;
+mod pre_edit;
+pub(crate) mod progress;
 mod recording;
 mod recovery;
 mod storage_loop;
@@ -10,21 +12,22 @@ mod youtube_auth;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use lifecycle::InFlightGuard;
+use progress::{PreEditCommand, ProcessingRegistry};
 use seshreel_core::{
-    AppError, AppMode, AppStorageStatus, DiskStatus, ImportVideoOptions, LiveRecordingStatus,
-    NotificationConfig, RecoverableRecording, SecretStore, TestRecordingResult, TriggerMode,
-    YoutubeAuthStatus,
+    AppError, AppMode, AppStorageStatus, DiskStatus, EditingPreset, EpisodeLiveProgress,
+    ImportVideoOptions, LiveRecordingStatus, NotificationConfig, RecoverableRecording, SecretStore,
+    TestRecordingResult, TriggerMode, YoutubeAuthStatus,
 };
 use seshreel_db::Database;
 use seshreel_obs::{ObsProcessManager, ObsWsClient};
 use seshreel_watcher::WatcherEvent;
 use seshreel_web::CoordinatorHandle;
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
-use tokio::sync::{Mutex, oneshot, watch};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 pub(crate) struct PendingRecording {
     pub game_id: i64,
@@ -65,6 +68,8 @@ pub struct SessionCoordinator {
     pub(crate) session_ended_flag: Arc<AtomicBool>,
     pub(crate) in_flight_tasks: Arc<AtomicUsize>,
     pub(crate) self_weak: OnceLock<Weak<Self>>,
+    pub(crate) progress_registry: ProcessingRegistry,
+    pub(crate) focus_tx: OnceLock<mpsc::UnboundedSender<()>>,
 }
 
 impl SessionCoordinator {
@@ -84,11 +89,17 @@ impl SessionCoordinator {
             session_ended_flag: Arc::new(AtomicBool::new(false)),
             in_flight_tasks: Arc::new(AtomicUsize::new(0)),
             self_weak: OnceLock::new(),
+            progress_registry: ProcessingRegistry::new(),
+            focus_tx: OnceLock::new(),
         }
     }
 
     pub fn set_self_arc(self: &Arc<Self>) {
         let _ = self.self_weak.set(Arc::downgrade(self));
+    }
+
+    pub fn set_focus_tx(&self, tx: mpsc::UnboundedSender<()>) {
+        let _ = self.focus_tx.set(tx);
     }
 
     pub async fn invalidate_storage_cache(&self) {
@@ -161,11 +172,22 @@ impl CoordinatorHandle for SessionCoordinator {
         let db_c = self.db.clone();
         let secrets_c = self.secrets.clone();
         let data_c = self.data_dir.clone();
+        let registry_c = self.progress_registry.clone();
         let ep_id = episode_id.to_string();
         let guard = InFlightGuard::acquire(&self.in_flight_tasks);
         tokio::spawn(async move {
             let _guard = guard;
-            let _ = crate::processor::process_episode(db_c, secrets_c, data_c, ep_id, true).await;
+            let _ = crate::processor::process_episode_with_registry(
+                db_c,
+                secrets_c,
+                data_c,
+                ep_id.clone(),
+                true,
+                Some(registry_c.clone()),
+                false,
+            )
+            .await;
+            registry_c.remove(&ep_id).await;
         });
         Ok(())
     }
@@ -174,11 +196,22 @@ impl CoordinatorHandle for SessionCoordinator {
         let db_c = self.db.clone();
         let secrets_c = self.secrets.clone();
         let data_c = self.data_dir.clone();
+        let registry_c = self.progress_registry.clone();
         let ep_id = episode_id.to_string();
         let guard = InFlightGuard::acquire(&self.in_flight_tasks);
         tokio::spawn(async move {
             let _guard = guard;
-            let _ = crate::processor::process_episode(db_c, secrets_c, data_c, ep_id, false).await;
+            let _ = crate::processor::process_episode_with_registry(
+                db_c,
+                secrets_c,
+                data_c,
+                ep_id.clone(),
+                false,
+                Some(registry_c.clone()),
+                false,
+            )
+            .await;
+            registry_c.remove(&ep_id).await;
         });
         Ok(())
     }
@@ -297,5 +330,99 @@ impl CoordinatorHandle for SessionCoordinator {
 
     async fn scan_recoverable_recordings(&self) -> Result<Vec<RecoverableRecording>, AppError> {
         self.scan_recoverable_recordings().await
+    }
+
+    async fn episode_progress_map(&self) -> HashMap<String, EpisodeLiveProgress> {
+        self.progress_registry.snapshot_all().await
+    }
+
+    async fn start_episode_now(
+        &self,
+        episode_id: &str,
+        editing_preset: Option<EditingPreset>,
+        user_context: Option<String>,
+    ) -> Result<(), AppError> {
+        self.progress_registry
+            .send_pre_edit(
+                episode_id,
+                PreEditCommand::StartNow {
+                    editing_preset,
+                    user_context,
+                },
+            )
+            .await
+    }
+
+    async fn snooze_episode(&self, episode_id: &str, extra_secs: u64) -> Result<(), AppError> {
+        self.progress_registry
+            .send_pre_edit(episode_id, PreEditCommand::Snooze(extra_secs.max(10)))
+            .await
+    }
+
+    async fn skip_episode_edit(&self, episode_id: &str) -> Result<(), AppError> {
+        self.progress_registry.skip_edit(episode_id).await
+    }
+
+    async fn toggle_episode_pause(&self, episode_id: &str) -> Result<bool, AppError> {
+        self.progress_registry.toggle_pause(episode_id).await
+    }
+
+    async fn discard_episode(
+        &self,
+        episode_id: &str,
+        delete_file: bool,
+    ) -> Result<(), AppError> {
+        if self
+            .progress_registry
+            .send_pre_edit(episode_id, PreEditCommand::Discard { delete_file })
+            .await
+            .is_ok()
+        {
+            return Ok(());
+        }
+        // Fallback when episode is failed/paused without an active pre-edit loop.
+        if let Some(ep) = self.db.episodes().get(episode_id)? {
+            if delete_file {
+                let _ = std::fs::remove_file(&ep.source_file_path);
+            }
+            let _ = self.db.episodes().delete(episode_id);
+        }
+        self.progress_registry.remove(episode_id).await;
+        Ok(())
+    }
+
+    async fn open_episode_file(&self, episode_id: &str, kind: &str) -> Result<(), AppError> {
+        let ep = self.db.episodes().get(episode_id)?.ok_or_else(|| {
+            AppError::storage(
+                "episode_not_found",
+                format!("Episódio '{episode_id}' não encontrado"),
+                "Atualize a lista.",
+            )
+        })?;
+        let target = match kind {
+            "final" => ep
+                .final_file_path
+                .as_deref()
+                .unwrap_or(&ep.source_file_path)
+                .to_string(),
+            "folder" => {
+                let file_str = ep
+                    .final_file_path
+                    .as_deref()
+                    .unwrap_or(&ep.source_file_path);
+                Path::new(file_str)
+                    .parent()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| file_str.to_string())
+            }
+            _ => ep.source_file_path,
+        };
+        open::that(&target).map_err(|e| {
+            AppError::storage(
+                "open_file_failed",
+                format!("Falha ao abrir '{target}': {e}"),
+                "Verifique se o arquivo ainda existe no disco.",
+            )
+        })
     }
 }

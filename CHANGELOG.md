@@ -4,6 +4,20 @@ Todas as mudanças relevantes do **SeshReel** são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto adota [Semantic Versioning](https://semver.org/lang/pt-BR/) (`MAJOR.MINOR.PATCH`, com pré-releases `-alpha.N`, `-beta.N`, `-rc.N`).
 
+## [0.1.0-beta.5] - 2026-12-21
+
+### Desktop (Linux e Windows)
+- **Fast-path `-c:v copy` na edição:** quando não há corte de vídeo, tarja ou marca d'água (apenas normalização/redução de ruído de áudio), o SeshReel copia a trilha de vídeo intacta sem re-encodar — reduzindo o tempo de ~10 min a 1100% CPU para segundos e preservando a qualidade original.
+- **Preservação de cores BT.709 no re-encode:** FFmpeg agora grava explicitamente `-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv`, evitando leve alteração de cor/contraste no YouTube e navegadores.
+- **Aceleração por GPU + baixa prioridade + limite de CPU:** detecção automática de `h264_vaapi` (Linux) e `h264_nvenc`/`h264_amf`/`h264_qsv` (Windows) com fallback transparente para `libx264`, execução via `nice -n 15` / `BELOW_NORMAL_PRIORITY_CLASS` e cap configurável de threads (padrão suave = metade dos núcleos).
+- **Corte automático de tela parada / AFK (`freezedetect`):** nova opção configurável dentro da edição (padrão `120s`, com atalhos `60s`, `120s`, `300s`) que não corta gameplay normal, apenas trechos longos parado no menu ou pausa.
+- **Preset separado para Jogos (OBS) e perfis em 1 clique:** `game_editing_preset` independente do modo Criador + botões rápidos **Perfil Gamer (leve)** e **Perfil Criador / Político**.
+- **Modo de espera pré-edição configurável (`auto_delay` padrão `15s` ou `wait_confirmation`):** ao encerrar a gravação, envia notificação desktop (e opcionalmente foca a janela) antes de iniciar CPU pesada. Na Fila, permite **Ver vídeo bruto**, trocar preset só daquele vídeo, adicionar contexto de 1 linha, **Iniciar agora**, **Adiar +1 min** ou **Descartar**.
+- **Inspetor de progresso ao vivo e controle na Fila (`EpisodeProgressInspector`):** barra de progresso em tempo real (`%`, encoder, velocidade, FPS, ETA e tamanho) para edição **e upload do YouTube**, console expansível com logs do FFmpeg, **Pausar / Retomar** (`SIGSTOP`/`SIGCONT` no Linux/macOS + pausa automática quando outro jogo abre no meio da edição) e **Pular edição (usar original)**.
+- **Checagem rápida pré-upload:** antes de subir para o YouTube, verifica em segundos se há tela preta ou áudio mudo/ausente e segura o vídeo em revisão com alerta caso detecte problema.
+- **Coleção exclusiva `SeshReel` no OBS e aviso PipeWire:** cria/ativa uma coleção dedicada no OBS (`--collection SeshReel`) para isolar cenas pessoais e evitar o popup de compartilhamento de tela do Wayland, além de exibir aviso em **Ajustes > OBS** caso detecte fontes PipeWire remanescentes.
+- **Histórico aprimorado e ícone da bandeja dinâmico:** botões **Vídeo** e **Abrir pasta** nos cards do Histórico e tooltip ao vivo na bandeja do sistema mostrando gravação, contagem de edição, `%` de edição/upload ou pronto.
+
 ## [0.1.0-beta.4] - 2026-12-20
 
 ### Desktop (Linux e Windows)

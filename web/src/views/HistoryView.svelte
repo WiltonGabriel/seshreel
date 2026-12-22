@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { Check, Copy, ExternalLink, Film, Search } from 'lucide-svelte';
-  import { formatTimer } from '../lib/api';
+  import { Check, Copy, ExternalLink, Film, FolderOpen, Play, Search } from 'lucide-svelte';
+  import { api, formatTimer } from '../lib/api';
   import type { TranslationDict } from '../lib/i18n';
   import type { Episode } from '../lib/types';
 
@@ -131,8 +131,30 @@
               {/if}
             </div>
 
-            {#if ep.youtube_video_id}
-              <div class="flex items-center gap-1.5">
+            <div class="flex flex-wrap items-center gap-1.5">
+              {#if !ep.local_file_deleted}
+                <button
+                  type="button"
+                  onclick={() => void api.openEpisodeFile(ep.id, 'final')}
+                  class="sr-spring sr-font-display flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                  style="background: var(--sr-surface-high); color: var(--sr-text)"
+                  title="Abrir vídeo"
+                >
+                  <Play size={11} />
+                  <span>Vídeo</span>
+                </button>
+                <button
+                  type="button"
+                  onclick={() => void api.openEpisodeFile(ep.id, 'folder')}
+                  class="sr-spring flex h-7 w-7 cursor-pointer items-center justify-center rounded-full"
+                  style="background: var(--sr-surface-high); color: var(--sr-text-muted)"
+                  aria-label="Abrir pasta"
+                  title="Abrir pasta"
+                >
+                  <FolderOpen size={12} />
+                </button>
+              {/if}
+              {#if ep.youtube_video_id}
                 <button
                   type="button"
                   onclick={() => void copyLink(ep)}
@@ -157,8 +179,8 @@
                 >
                   <ExternalLink size={12} />
                 </a>
-              </div>
-            {/if}
+              {/if}
+            </div>
           </div>
         </article>
       {/each}

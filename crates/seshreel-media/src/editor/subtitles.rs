@@ -1,7 +1,10 @@
+use crate::editor::progress::{
+    FfmpegRunHooks, build_low_priority_ffmpeg_command, run_ffmpeg_streaming,
+};
+use crate::editor::render::effective_cpu_threads;
 use crate::installer::resolve_media_binary;
-use seshreel_core::{AppError, ErrorModule};
+use seshreel_core::AppError;
 use std::path::{Path, PathBuf};
-use tokio::process::Command;
 
 /// Escapes a filesystem path for safe interpolation inside FFmpeg's `subtitles=` filtergraph.
 pub fn escape_subtitles_filter_path(path: &Path) -> String {
@@ -26,6 +29,19 @@ pub async fn burn_subtitles_into_video(
     output_path: &Path,
     is_short: bool,
 ) -> Result<PathBuf, AppError> {
+    burn_subtitles_into_video_with_hooks(input_path, srt_path, output_path, is_short, 0.0, 0, None)
+        .await
+}
+
+pub async fn burn_subtitles_into_video_with_hooks(
+    input_path: &Path,
+    srt_path: &Path,
+    output_path: &Path,
+    is_short: bool,
+    total_duration_secs: f64,
+    max_cpu_threads: u32,
+    hooks: Option<&FfmpegRunHooks>,
+) -> Result<PathBuf, AppError> {
     if let Some(parent) = output_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -36,51 +52,49 @@ pub async fn burn_subtitles_into_video(
     let vf = format!(
         "subtitles='{escaped_srt}':force_style='FontName=DejaVu Sans,FontSize={font_size},Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H64000000,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV={margin_v}'"
     );
+    let threads = effective_cpu_threads(max_cpu_threads);
+    let ffmpeg = resolve_media_binary("ffmpeg", None);
+    let mut cmd = build_low_priority_ffmpeg_command(&ffmpeg.to_string_lossy());
+    cmd.args([
+        "-y",
+        "-hide_banner",
+        "-nostats",
+        "-v",
+        "warning",
+        "-progress",
+        "pipe:1",
+        "-i",
+    ])
+    .arg(input_path)
+    .args([
+        "-vf",
+        &vf,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "20",
+        "-threads",
+        &threads.to_string(),
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "copy",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-color_range",
+        "tv",
+        "-movflags",
+        "+faststart",
+    ])
+    .arg(output_path);
 
-    let output = Command::new(resolve_media_binary("ffmpeg", None))
-        .args(["-y", "-v", "error", "-i"])
-        .arg(input_path)
-        .args([
-            "-vf",
-            &vf,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "20",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "copy",
-            "-movflags",
-            "+faststart",
-        ])
-        .arg(output_path)
-        .output()
-        .await
-        .map_err(|e| {
-            AppError::new(
-                ErrorModule::Ffmpeg,
-                "subtitles_ffmpeg_missing",
-                format!("Falha ao executar FFmpeg para aplicar legendas: {e}"),
-                "Verifique se o FFmpeg está instalado com suporte a libass.",
-            )
-        })?;
-
-    if !output.status.success() || !output_path.exists() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(AppError::new(
-            ErrorModule::Ffmpeg,
-            "subtitles_burn_failed",
-            format!(
-                "Falha ao gravar legendas no vídeo: {}",
-                stderr.chars().take(240).collect::<String>()
-            ),
-            "O vídeo será mantido sem legendas.",
-        ));
-    }
-
+    run_ffmpeg_streaming(&mut cmd, total_duration_secs, hooks).await?;
     Ok(output_path.to_path_buf())
 }
 

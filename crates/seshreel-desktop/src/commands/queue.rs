@@ -2,8 +2,8 @@ use super::{DesktopState, err_payload};
 use chrono::Utc;
 use serde_json::{Value, json};
 use seshreel_core::{
-    DailyQuotaSummary, Episode, ErrorPayload, ImportVideoOptions, RecoverableRecording,
-    UploadProcessingMode, VideoFormatOverride, YoutubePrivacy,
+    DailyQuotaSummary, EditingPreset, Episode, ErrorPayload, ImportVideoOptions,
+    RecoverableRecording, UploadProcessingMode, VideoFormatOverride, YoutubePrivacy,
 };
 use seshreel_web::CoordinatorHandle;
 use std::path::PathBuf;
@@ -13,12 +13,97 @@ use tauri::State;
 pub async fn get_queue(state: State<'_, DesktopState>) -> Result<Value, ErrorPayload> {
     let recording = state.coordinator.live_status().await;
     let smart_pause = state.coordinator.smart_pause_status().await;
+    let progress = state.coordinator.episode_progress_map().await;
     let items = state.db.episodes().list_queue().map_err(err_payload)?;
     Ok(json!({
         "recording": recording,
         "smart_pause": smart_pause,
-        "items": items
+        "items": items,
+        "progress": progress
     }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn start_episode_now(
+    state: State<'_, DesktopState>,
+    id: String,
+    editing_preset: Option<EditingPreset>,
+    user_context: Option<String>,
+) -> Result<Value, ErrorPayload> {
+    state
+        .coordinator
+        .start_episode_now(&id, editing_preset, user_context)
+        .await
+        .map_err(err_payload)?;
+    Ok(json!({ "started": true }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn snooze_episode(
+    state: State<'_, DesktopState>,
+    id: String,
+    extra_secs: Option<u64>,
+) -> Result<Value, ErrorPayload> {
+    state
+        .coordinator
+        .snooze_episode(&id, extra_secs.unwrap_or(60))
+        .await
+        .map_err(err_payload)?;
+    Ok(json!({ "snoozed": true }))
+}
+
+#[tauri::command]
+pub async fn skip_episode_edit(
+    state: State<'_, DesktopState>,
+    id: String,
+) -> Result<Value, ErrorPayload> {
+    state
+        .coordinator
+        .skip_episode_edit(&id)
+        .await
+        .map_err(err_payload)?;
+    Ok(json!({ "skipped": true }))
+}
+
+#[tauri::command]
+pub async fn toggle_episode_pause(
+    state: State<'_, DesktopState>,
+    id: String,
+) -> Result<Value, ErrorPayload> {
+    let paused = state
+        .coordinator
+        .toggle_episode_pause(&id)
+        .await
+        .map_err(err_payload)?;
+    Ok(json!({ "paused": paused }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn discard_episode(
+    state: State<'_, DesktopState>,
+    id: String,
+    delete_file: Option<bool>,
+) -> Result<Value, ErrorPayload> {
+    state
+        .coordinator
+        .discard_episode(&id, delete_file.unwrap_or(false))
+        .await
+        .map_err(err_payload)?;
+    Ok(json!({ "discarded": true }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn open_episode_file(
+    state: State<'_, DesktopState>,
+    id: String,
+    kind: Option<String>,
+) -> Result<Value, ErrorPayload> {
+    state
+        .coordinator
+        .open_episode_file(&id, kind.as_deref().unwrap_or("source"))
+        .await
+        .map_err(err_payload)?;
+    Ok(json!({ "opened": true }))
 }
 
 #[tauri::command(rename_all = "snake_case")]

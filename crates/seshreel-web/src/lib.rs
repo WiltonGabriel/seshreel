@@ -54,6 +54,30 @@ pub fn build_router(state: WebState) -> Router {
             "/api/episodes/{id}/approve",
             post(routes::queue::approve_episode),
         )
+        .route(
+            "/api/episodes/{id}/start-now",
+            post(routes::queue::start_episode_now),
+        )
+        .route(
+            "/api/episodes/{id}/snooze",
+            post(routes::queue::snooze_episode),
+        )
+        .route(
+            "/api/episodes/{id}/skip-edit",
+            post(routes::queue::skip_episode_edit),
+        )
+        .route(
+            "/api/episodes/{id}/toggle-pause",
+            post(routes::queue::toggle_episode_pause),
+        )
+        .route(
+            "/api/episodes/{id}/discard",
+            post(routes::queue::discard_episode),
+        )
+        .route(
+            "/api/episodes/{id}/open-file",
+            post(routes::queue::open_episode_file),
+        )
         .route("/api/history", get(routes::queue::get_history))
         .route("/api/quota", get(routes::queue::get_quota))
         .route(

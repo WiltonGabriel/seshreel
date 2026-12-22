@@ -1,6 +1,8 @@
 import type {
   DailyQuotaSummary,
+  EditingPreset,
   Episode,
+  EpisodeLiveProgress,
   ErrorPayload,
   LiveRecordingStatus,
   RecoverableRecording,
@@ -14,8 +16,67 @@ import { ApiError, encodeHeader, httpRequest, isTauri, tauriCall } from './trans
 export const queueApi = {
   queue: () =>
     isTauri()
-      ? tauriCall<{ recording: LiveRecordingStatus; smart_pause?: SmartPauseStatus; items: Episode[] }>('get_queue')
-      : httpRequest<{ recording: LiveRecordingStatus; smart_pause?: SmartPauseStatus; items: Episode[] }>('/api/queue'),
+      ? tauriCall<{
+          recording: LiveRecordingStatus;
+          smart_pause?: SmartPauseStatus;
+          items: Episode[];
+          progress?: Record<string, EpisodeLiveProgress>;
+        }>('get_queue')
+      : httpRequest<{
+          recording: LiveRecordingStatus;
+          smart_pause?: SmartPauseStatus;
+          items: Episode[];
+          progress?: Record<string, EpisodeLiveProgress>;
+        }>('/api/queue'),
+
+  startEpisodeNow: (id: string, editingPreset?: EditingPreset | null, userContext?: string | null) =>
+    isTauri()
+      ? tauriCall<{ started: boolean }>('start_episode_now', {
+          id,
+          editing_preset: editingPreset ?? null,
+          user_context: userContext ?? null
+        })
+      : httpRequest<{ started: boolean }>(`/api/episodes/${id}/start-now`, {
+          method: 'POST',
+          body: JSON.stringify({
+            editing_preset: editingPreset ?? null,
+            user_context: userContext ?? null
+          })
+        }),
+
+  snoozeEpisode: (id: string, extraSecs = 60) =>
+    isTauri()
+      ? tauriCall<{ snoozed: boolean }>('snooze_episode', { id, extra_secs: extraSecs })
+      : httpRequest<{ snoozed: boolean }>(`/api/episodes/${id}/snooze`, {
+          method: 'POST',
+          body: JSON.stringify({ extra_secs: extraSecs })
+        }),
+
+  skipEpisodeEdit: (id: string) =>
+    isTauri()
+      ? tauriCall<{ skipped: boolean }>('skip_episode_edit', { id })
+      : httpRequest<{ skipped: boolean }>(`/api/episodes/${id}/skip-edit`, { method: 'POST' }),
+
+  toggleEpisodePause: (id: string) =>
+    isTauri()
+      ? tauriCall<{ paused: boolean }>('toggle_episode_pause', { id })
+      : httpRequest<{ paused: boolean }>(`/api/episodes/${id}/toggle-pause`, { method: 'POST' }),
+
+  discardEpisode: (id: string, deleteFile = false) =>
+    isTauri()
+      ? tauriCall<{ discarded: boolean }>('discard_episode', { id, delete_file: deleteFile })
+      : httpRequest<{ discarded: boolean }>(`/api/episodes/${id}/discard`, {
+          method: 'POST',
+          body: JSON.stringify({ delete_file: deleteFile })
+        }),
+
+  openEpisodeFile: (id: string, kind: 'source' | 'final' | 'folder' = 'source') =>
+    isTauri()
+      ? tauriCall<{ opened: boolean }>('open_episode_file', { id, kind })
+      : httpRequest<{ opened: boolean }>(`/api/episodes/${id}/open-file`, {
+          method: 'POST',
+          body: JSON.stringify({ kind })
+        }),
 
   startRecording: (gameId: number) =>
     isTauri()

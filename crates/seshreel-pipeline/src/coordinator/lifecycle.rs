@@ -41,7 +41,8 @@ pub(crate) fn should_auto_exit(
             EpisodeState::Recording | EpisodeState::Processing | EpisodeState::Uploading
         );
         let is_paused_quota = ep.substate.as_deref() == Some("paused_quota");
-        is_active_state && !is_paused_quota
+        let is_awaiting_confirm = ep.substate.as_deref() == Some("awaiting_edit_confirm");
+        (is_active_state && !is_paused_quota) || is_awaiting_confirm
     })
 }
 

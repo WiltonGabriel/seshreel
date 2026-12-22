@@ -12,13 +12,13 @@ pub use config::{
     DEFAULT_EDIT_SYSTEM_PROMPT_PT, DEFAULT_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT_EN,
     DEFAULT_THUMBNAIL_SYSTEM_PROMPT_EN, DEFAULT_THUMBNAIL_SYSTEM_PROMPT_PT, DestinationConfig,
     DestinationMode, EditingConfig, EditingPreset, FolderLayout, LanguagePreference,
-    NotificationConfig, ObsConfig, RecordingRulesConfig, SanitizedConfig, ServerConfig,
-    StorageLimitAction, ThemePreference, ThumbnailConfig, ThumbnailStyle, UiConfig,
+    NotificationConfig, ObsConfig, PostRecordEditMode, RecordingRulesConfig, SanitizedConfig,
+    ServerConfig, StorageLimitAction, ThemePreference, ThumbnailConfig, ThumbnailStyle, UiConfig,
     VideoFormatOverride, YoutubePrivacy,
 };
 pub use domain::{
-    AppKind, AppStorageStatus, DailyQuotaSummary, DiskStatus, Episode, EpisodeMemory,
-    EpisodeProcessingOverrides, EpisodeState, Game, GameInput, ImportVideoOptions,
+    AppKind, AppStorageStatus, DailyQuotaSummary, DiskStatus, Episode, EpisodeLiveProgress,
+    EpisodeMemory, EpisodeProcessingOverrides, EpisodeState, Game, GameInput, ImportVideoOptions,
     LiveRecordingStatus, LogEvent, LogFilter, LogLevel, RecoverableRecording,
     RunningProcessCandidate, Segment, SegmentStatus, Session, SessionState, SystemDiagnosticsInfo,
     TestRecordingResult, TriggerMode, UploadProcessingMode, YoutubeAuthStatus,

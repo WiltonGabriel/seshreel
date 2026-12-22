@@ -9,8 +9,24 @@ pub enum StorageLimitAction {
     CleanupUploaded,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PostRecordEditMode {
+    #[default]
+    AutoDelay,
+    WaitConfirmation,
+}
+
 fn default_start_delay_secs() -> u32 {
     10
+}
+
+fn default_edit_start_delay_secs() -> u32 {
+    15
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,6 +37,16 @@ pub struct RecordingRulesConfig {
     pub min_session_discard_secs: u32,
     #[serde(default = "default_start_delay_secs")]
     pub start_delay_secs: u32,
+    #[serde(default)]
+    pub post_record_edit_mode: PostRecordEditMode,
+    #[serde(default = "default_edit_start_delay_secs")]
+    pub edit_start_delay_secs: u32,
+    #[serde(default = "default_true")]
+    pub notify_on_edit_start: bool,
+    #[serde(default)]
+    pub focus_window_on_record_end: bool,
+    #[serde(default = "default_true")]
+    pub pre_upload_health_check: bool,
     pub disk_guard_min_gb: u64,
     pub max_app_storage_gb: u64,
     pub max_app_storage_action: StorageLimitAction,
@@ -43,6 +69,11 @@ impl Default for RecordingRulesConfig {
             short_tail_merge_mins: 15,
             min_session_discard_secs: 120,
             start_delay_secs: 10,
+            post_record_edit_mode: PostRecordEditMode::AutoDelay,
+            edit_start_delay_secs: 15,
+            notify_on_edit_start: true,
+            focus_window_on_record_end: false,
+            pre_upload_health_check: true,
             disk_guard_min_gb: 10,
             max_app_storage_gb: 0,
             max_app_storage_action: StorageLimitAction::Warn,

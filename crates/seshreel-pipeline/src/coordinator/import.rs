@@ -104,11 +104,22 @@ impl SessionCoordinator {
         let db_c = self.db.clone();
         let secrets_c = self.secrets.clone();
         let data_c = self.data_dir.clone();
+        let registry_c = self.progress_registry.clone();
         let use_ai = options.use_ai;
         let guard = InFlightGuard::acquire(&self.in_flight_tasks);
         tokio::spawn(async move {
             let _guard = guard;
-            let _ = crate::processor::process_episode(db_c, secrets_c, data_c, ep_id, use_ai).await;
+            let _ = crate::processor::process_episode_with_registry(
+                db_c,
+                secrets_c,
+                data_c,
+                ep_id.clone(),
+                use_ai,
+                Some(registry_c.clone()),
+                false,
+            )
+            .await;
+            registry_c.remove(&ep_id).await;
         });
 
         tracing::info!(

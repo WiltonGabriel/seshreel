@@ -1,10 +1,19 @@
+pub mod afk;
+pub mod progress;
 pub mod render;
 pub mod silence;
 pub mod subtitles;
 
-pub use render::render_edited_video;
+pub use afk::{detect_afk_freezes, merge_cut_intervals, parse_freezedetect_stderr};
+pub use progress::{FfmpegProgressUpdate, FfmpegRunHooks};
+pub use render::{
+    HwEncoder, RenderOutcome, detect_hw_video_encoder, effective_cpu_threads, is_full_video_span,
+    render_edited_video, render_edited_video_with_hooks,
+};
 pub use silence::{KeepSegment, build_keep_segments, detect_silences};
-pub use subtitles::{burn_subtitles_into_video, escape_subtitles_filter_path};
+pub use subtitles::{
+    burn_subtitles_into_video, burn_subtitles_into_video_with_hooks, escape_subtitles_filter_path,
+};
 
 use crate::probe::VideoProbe;
 use seshreel_core::{AiEditPlan, AppError, EditingConfig, EditingPreset};
@@ -27,6 +36,7 @@ pub struct EditOutcome {
     pub output_path: PathBuf,
     pub edited: bool,
     pub segments_kept: usize,
+    pub encoder_used: String,
 }
 
 /// Applies the configured video editing preset (`None`, `Basic`, `Polished`, `AiDirected`).
@@ -41,11 +51,36 @@ pub async fn apply_video_editing(
     ai_plan: Option<&AiEditPlan>,
     is_short: bool,
 ) -> Result<EditOutcome, AppError> {
+    apply_video_editing_with_hooks(
+        input_path,
+        output_path,
+        probe,
+        cfg,
+        effective_preset,
+        ai_plan,
+        is_short,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn apply_video_editing_with_hooks(
+    input_path: &Path,
+    output_path: &Path,
+    probe: &VideoProbe,
+    cfg: &EditingConfig,
+    effective_preset: EditingPreset,
+    ai_plan: Option<&AiEditPlan>,
+    is_short: bool,
+    hooks: Option<&FfmpegRunHooks>,
+) -> Result<EditOutcome, AppError> {
     if effective_preset == EditingPreset::None {
         return Ok(EditOutcome {
             output_path: input_path.to_path_buf(),
             edited: false,
             segments_kept: 1,
+            encoder_used: "Original (sem edição)".to_string(),
         });
     }
 
@@ -66,7 +101,7 @@ pub async fn apply_video_editing(
         ),
     };
 
-    let keep_segments = if let Some(plan) = ai_plan
+    let mut keep_segments = if let Some(plan) = ai_plan
         && !plan.keep_segments.is_empty()
     {
         plan.keep_segments
@@ -85,6 +120,26 @@ pub async fn apply_video_editing(
             end: probe.duration_secs,
         }]
     };
+
+    if cfg.cut_afk_freeze && probe.duration_secs > cfg.afk_min_secs.max(10) as f64 {
+        if let Some(cb) = hooks.and_then(|h| h.on_log_line.as_ref()) {
+            cb(format!(
+                "Verificando trechos parados/AFK (mín. {}s)...",
+                cfg.afk_min_secs.max(10)
+            ));
+        }
+        let freezes =
+            detect_afk_freezes(input_path, cfg.afk_min_secs, probe.duration_secs, hooks).await;
+        if !freezes.is_empty() {
+            if let Some(cb) = hooks.and_then(|h| h.on_log_line.as_ref()) {
+                cb(format!(
+                    "Detectado(s) {} trecho(s) AFK/tela parada — removendo automaticamente.",
+                    freezes.len()
+                ));
+            }
+            keep_segments = merge_cut_intervals(probe.duration_secs, &keep_segments, &freezes, 1.0);
+        }
+    }
 
     let mut effective_cfg = cfg.clone();
     effective_cfg.denoise_audio = use_denoise;
@@ -111,7 +166,7 @@ pub async fn apply_video_editing(
             }
         });
 
-    let out = render_edited_video(
+    let rendered = render_edited_video_with_hooks(
         input_path,
         output_path,
         &keep_segments,
@@ -121,13 +176,16 @@ pub async fn apply_video_editing(
         probe.width,
         probe.height,
         is_short,
+        probe.duration_secs,
+        hooks,
     )
     .await?;
 
     Ok(EditOutcome {
-        output_path: out,
-        edited: true,
+        output_path: rendered.output_path,
+        edited: rendered.edited,
         segments_kept: keep_segments.len(),
+        encoder_used: rendered.encoder_used,
     })
 }
 

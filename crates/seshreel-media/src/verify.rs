@@ -117,6 +117,75 @@ pub async fn analyze_test_recording(path: &Path) -> Result<MediaVerification, Ap
     })
 }
 
+/// Fast health check for large recordings (samples audio + 3 short video windows instead of scanning everything).
+pub async fn quick_health_check_video(path: &Path) -> Result<MediaVerification, AppError> {
+    let probe = probe_video(path).await?;
+    let has_video = probe.width > 0 && probe.height > 0;
+    let ffmpeg = resolve_media_binary("ffmpeg", None);
+
+    let vol_out = Command::new(&ffmpeg)
+        .args(["-hide_banner", "-t", "60", "-i"])
+        .arg(path)
+        .args(["-af", "volumedetect", "-vn", "-f", "null", "-"])
+        .output()
+        .await
+        .map_err(|e| {
+            AppError::new(
+                ErrorModule::Ffmpeg,
+                "ffmpeg_missing",
+                format!("Falha ao executar ffmpeg volumedetect: {e}"),
+                "Instale o FFmpeg ou baixe a versão portátil em Ajustes > Sistema.",
+            )
+        })?;
+    let vol_stderr = String::from_utf8_lossy(&vol_out.stderr);
+    let max_volume_db = parse_volumedetect_max_db(&vol_stderr);
+    let has_audio_stream = max_volume_db.is_some();
+    let audio_silent = max_volume_db.map_or(true, |db| db <= -85.0);
+
+    let mut black_hits = 0usize;
+    let mut samples_checked = 0usize;
+    let dur = probe.duration_secs.max(1.0);
+    let sample_starts = if dur <= 12.0 {
+        vec![0.0]
+    } else {
+        vec![dur * 0.15, dur * 0.50, dur * 0.85]
+    };
+    for start in sample_starts {
+        let out = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-ss", &format!("{start:.2}"), "-t", "3", "-i"])
+            .arg(path)
+            .args([
+                "-vf",
+                "blackdetect=d=0.5:pix_th=0.10",
+                "-an",
+                "-f",
+                "null",
+                "-",
+            ])
+            .output()
+            .await;
+        if let Ok(o) = out {
+            samples_checked += 1;
+            let black_secs = parse_blackdetect_total_secs(&String::from_utf8_lossy(&o.stderr));
+            if black_secs >= 2.4 {
+                black_hits += 1;
+            }
+        }
+    }
+    let is_black_screen = samples_checked > 0 && black_hits == samples_checked;
+
+    Ok(MediaVerification {
+        width: probe.width,
+        height: probe.height,
+        duration_secs: probe.duration_secs,
+        has_video,
+        is_black_screen,
+        has_audio_stream,
+        max_volume_db,
+        audio_silent,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

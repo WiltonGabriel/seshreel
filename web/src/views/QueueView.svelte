@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { AlertTriangle, CheckCircle2, CloudUpload, FolderSearch, PauseCircle, Sparkles, Square } from 'lucide-svelte';
+  import { AlertTriangle, CheckCircle2, Clock, CloudUpload, Film, FolderSearch, PauseCircle, Play, Sparkles, Square, Trash2 } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import { api, formatTimer } from '../lib/api';
   import type { TranslationDict } from '../lib/i18n';
   import type {
     AppConfig,
+    EditingPreset,
     Episode,
+    EpisodeLiveProgress,
     Game,
     LiveRecordingStatus,
     RecoverableRecording,
@@ -13,6 +15,7 @@
   } from '../lib/types';
   import ConfirmButton from '../components/common/ConfirmButton.svelte';
   import ReelLogo from '../components/common/ReelLogo.svelte';
+  import EpisodeProgressInspector from '../components/queue/EpisodeProgressInspector.svelte';
   import VideoDropzone from '../components/queue/VideoDropzone.svelte';
 
   interface Props {
@@ -21,12 +24,19 @@
     games: Game[];
     config: AppConfig;
     items: Episode[];
+    progressMap?: Record<string, EpisodeLiveProgress>;
     smartPause?: SmartPauseStatus | null;
     t: TranslationDict;
     onStop: () => void;
     onRetry: (id: string) => Promise<void>;
     onPublishWithoutAi: (id: string) => Promise<void>;
     onApprove: (id: string, title?: string, description?: string) => Promise<void>;
+    onStartNow: (id: string, preset?: EditingPreset | null, userContext?: string | null) => Promise<void>;
+    onSnooze: (id: string, secs?: number) => Promise<void>;
+    onSkipEdit: (id: string) => Promise<void>;
+    onTogglePause: (id: string) => Promise<void>;
+    onDiscard: (id: string, deleteFile: boolean) => Promise<void>;
+    onOpenSource: (id: string) => Promise<void>;
     onOpenGames: () => void;
     onImported: () => void;
   }
@@ -37,15 +47,25 @@
     games,
     config,
     items,
+    progressMap = {},
     smartPause = null,
     t,
     onStop,
     onRetry,
     onPublishWithoutAi,
     onApprove,
+    onStartNow,
+    onSnooze,
+    onSkipEdit,
+    onTogglePause,
+    onDiscard,
+    onOpenSource,
     onOpenGames,
     onImported
   }: Props = $props();
+
+  let preEditPresets = $state<Record<string, string>>({});
+  let preEditContexts = $state<Record<string, string>>({});
 
   const enabledAppsCount = $derived(games.filter((g) => g.enabled).length);
 
@@ -183,6 +203,11 @@
   const ringOffset = $derived(ringCirc * (1 - splitProgress));
 
   function stateLabel(ep: Episode): string {
+    if (ep.substate === 'awaiting_edit_confirm') return 'Aguardando confirmação';
+    if (ep.substate === 'waiting_edit') {
+      const rem = progressMap[ep.id]?.wait_remaining_secs;
+      return rem != null ? `Edição em ${rem}s` : 'Aguardando edição';
+    }
     if (ep.substate === 'awaiting_review') return 'Revisão';
     if (ep.substate === 'paused_quota') return 'Cota YouTube';
     if (ep.substate === 'editing') return 'Editando';
@@ -537,7 +562,107 @@
               </span>
             </div>
 
-            {#if ep.state === 'uploading' && ep.file_size_bytes > 0}
+            {#if ep.substate === 'waiting_edit' || ep.substate === 'awaiting_edit_confirm'}
+              <div
+                class="mt-4 flex flex-col gap-2.5 rounded-2xl p-3.5"
+                style="background: var(--sr-surface-low); border: 1px solid rgba(245, 158, 11, 0.35)"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span class="flex items-center gap-1.5 font-semibold" style="color: var(--sr-warning)">
+                    <Clock size={13} />
+                    {#if ep.substate === 'awaiting_edit_confirm'}
+                      Confira o vídeo bruto antes de iniciar a edição
+                    {:else if progressMap[ep.id]?.paused_by_game}
+                      Contagem pausada (jogo aberto)
+                    {:else if progressMap[ep.id]?.wait_remaining_secs != null}
+                      Iniciando edição em <strong class="sr-font-mono">{progressMap[ep.id]?.wait_remaining_secs}s</strong>…
+                    {:else}
+                      Preparando início da edição…
+                    {/if}
+                  </span>
+                </div>
+
+                <div class="grid gap-2 sm:grid-cols-2">
+                  <select
+                    value={preEditPresets[ep.id] ?? ''}
+                    onchange={(e) => {
+                      preEditPresets[ep.id] = (e.currentTarget as HTMLSelectElement).value;
+                    }}
+                    aria-label="Preset de edição para este vídeo"
+                    class="rounded-xl px-3 py-1.5 text-xs outline-none"
+                    style="background: var(--sr-surface-high); border: 1px solid var(--sr-border); color: var(--sr-text)"
+                  >
+                    <option value="">Edição: Padrão ({config.editing.game_editing_preset ?? config.editing.preset})</option>
+                    <option value="none">Edição: Nenhuma (mais rápido)</option>
+                    <option value="basic">Edição: Básica (áudio direto + AFK)</option>
+                    <option value="polished">Edição: Polida</option>
+                    <option value="ai_directed">Edição: Assistida por IA</option>
+                  </select>
+                  <input
+                    value={preEditContexts[ep.id] ?? ep.user_context ?? ''}
+                    oninput={(e) => {
+                      preEditContexts[ep.id] = (e.currentTarget as HTMLInputElement).value;
+                    }}
+                    placeholder="O que rolou nesse episódio? (opcional)"
+                    class="rounded-xl px-3 py-1.5 text-xs outline-none"
+                    style="background: var(--sr-surface-high); border: 1px solid var(--sr-border); color: var(--sr-text)"
+                  />
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onclick={() => void onStartNow(
+                      ep.id,
+                      (preEditPresets[ep.id] || null) as EditingPreset | null,
+                      preEditContexts[ep.id] ?? null
+                    )}
+                    class="sr-spring sr-font-display flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-white"
+                    style="background: var(--sr-accent)"
+                  >
+                    <Play size={12} />
+                    Iniciar agora
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => void onOpenSource(ep.id)}
+                    class="sr-spring sr-font-display flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold"
+                    style="background: var(--sr-surface-high); color: var(--sr-text)"
+                  >
+                    <Film size={12} />
+                    Ver vídeo bruto
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => void onSnooze(ep.id, 60)}
+                    class="sr-spring sr-font-display cursor-pointer rounded-full px-3 py-1.5 text-xs font-semibold"
+                    style="background: var(--sr-surface-high); color: var(--sr-text)"
+                  >
+                    +1 min
+                  </button>
+                  <ConfirmButton
+                    label="Descartar"
+                    confirmLabel="Apagar vídeo?"
+                    danger={true}
+                    onConfirm={() => onDiscard(ep.id, true)}
+                    class="sr-spring sr-font-display flex cursor-pointer items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold"
+                    style="background: var(--sr-error-soft); color: var(--sr-error)"
+                  >
+                    {#snippet icon()}
+                      <Trash2 size={11} />
+                    {/snippet}
+                  </ConfirmButton>
+                </div>
+              </div>
+            {:else if progressMap[ep.id] && (ep.state === 'processing' || ep.state === 'uploading')}
+              <EpisodeProgressInspector
+                episode={ep}
+                progress={progressMap[ep.id]}
+                {onTogglePause}
+                {onSkipEdit}
+                {onOpenSource}
+              />
+            {:else if ep.state === 'uploading' && ep.file_size_bytes > 0}
               <div class="mt-4 flex flex-col gap-1.5">
                 <div class="h-2 overflow-hidden rounded-full" style="background: var(--sr-surface-high)">
                   <div

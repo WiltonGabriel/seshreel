@@ -92,6 +92,26 @@ pub struct SystemDiagnosticsInfo {
     pub ffprobe_available: bool,
     #[serde(default)]
     pub obs_encoder_hint: Option<String>,
+    #[serde(default)]
+    pub obs_pipewire_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct EpisodeLiveProgress {
+    pub episode_id: String,
+    pub stage: String,
+    pub percent: f32,
+    pub speed: Option<String>,
+    pub fps: Option<f32>,
+    pub eta_secs: Option<u64>,
+    pub encoder: Option<String>,
+    pub output_size_bytes: u64,
+    pub paused_by_user: bool,
+    pub paused_by_game: bool,
+    pub wait_remaining_secs: Option<u64>,
+    pub awaiting_confirmation: bool,
+    #[serde(default)]
+    pub logs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -3,13 +3,14 @@ mod prepare;
 mod publish_local;
 mod publish_youtube;
 
+use crate::coordinator::progress::ProcessingRegistry;
 use crate::notifications::notify_event;
 use seshreel_core::{
     AiGenerateResponse, AppConfig, AppError, DestinationMode, EpisodeState, SecretStore,
     SessionState, YoutubePrivacy,
 };
 use seshreel_db::Database;
-use seshreel_media::probe_video;
+use seshreel_media::{probe_video, quick_health_check_video};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -45,6 +46,18 @@ pub async fn process_episode(
     episode_id: String,
     use_ai: bool,
 ) -> Result<(), AppError> {
+    process_episode_with_registry(db, secrets, data_dir, episode_id, use_ai, None, false).await
+}
+
+pub async fn process_episode_with_registry(
+    db: Database,
+    secrets: Arc<dyn SecretStore>,
+    data_dir: PathBuf,
+    episode_id: String,
+    use_ai: bool,
+    registry: Option<ProcessingRegistry>,
+    is_game_recording: bool,
+) -> Result<(), AppError> {
     let cfg = db.settings().load_config().unwrap_or_default();
     let session_id = db
         .episodes()
@@ -53,7 +66,17 @@ pub async fn process_episode(
         .flatten()
         .map(|e| e.session_id);
 
-    let res = process_episode_inner(&db, secrets.as_ref(), &data_dir, &cfg, &episode_id, use_ai).await;
+    let res = process_episode_inner(
+        &db,
+        secrets.as_ref(),
+        &data_dir,
+        &cfg,
+        &episode_id,
+        use_ai,
+        registry.as_ref(),
+        is_game_recording,
+    )
+    .await;
     match &res {
         Ok(()) => {
             if let Some(sid) = session_id.as_deref() {
@@ -86,6 +109,7 @@ pub async fn process_episode(
     res
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn process_episode_inner(
     db: &Database,
     secrets: &dyn SecretStore,
@@ -93,6 +117,8 @@ async fn process_episode_inner(
     cfg: &AppConfig,
     episode_id: &str,
     use_ai: bool,
+    registry: Option<&ProcessingRegistry>,
+    is_game_recording: bool,
 ) -> Result<(), AppError> {
     let ep = db.episodes().get(episode_id)?.ok_or_else(|| {
         AppError::storage(
@@ -115,6 +141,7 @@ async fn process_episode_inner(
 
     let prepared = prepare::prepare_episode_media(
         db,
+        secrets,
         cfg,
         data_dir,
         episode_id,
@@ -124,8 +151,25 @@ async fn process_episode_inner(
         &overrides,
         api_key.clone(),
         use_ai,
+        registry,
+        is_game_recording,
     )
     .await?;
+
+    if let Some(reg) = registry {
+        reg.update_progress(episode_id, |p| {
+            p.stage = if use_ai {
+                "ai_generating".to_string()
+            } else {
+                "rendering_thumbnail".to_string()
+            };
+            p.percent = 0.0;
+            p.speed = None;
+            p.fps = None;
+            p.eta_secs = None;
+        })
+        .await;
+    }
 
     let (metadata, thumb_opt) = metadata::generate_metadata_and_thumbnail(
         db,
@@ -141,9 +185,56 @@ async fn process_episode_inner(
     )
     .await?;
 
-    let should_review = overrides
-        .review_before_publish
-        .unwrap_or(cfg.rules.review_before_publish && use_ai);
+    let mut force_review = false;
+    if cfg.rules.pre_upload_health_check
+        && ep.destination == DestinationMode::Youtube
+        && overrides.upload_mode != seshreel_core::UploadProcessingMode::Ready
+    {
+        if let Some(reg) = registry {
+            reg.push_log(
+                episode_id,
+                "Executando checagem rápida de saúde antes do upload...".to_string(),
+            )
+            .await;
+        }
+        if let Ok(check) = quick_health_check_video(&prepared.working_video).await {
+            let mut problems = Vec::new();
+            if check.is_black_screen {
+                problems.push("tela preta detectada");
+            }
+            if check.audio_silent {
+                problems.push("áudio mudo ou ausente");
+            }
+            if !problems.is_empty() {
+                force_review = true;
+                let msg = format!(
+                    "Checagem pré-upload encontrou: {}. O envio foi pausado para revisão.",
+                    problems.join(" e ")
+                );
+                if let Some(reg) = registry {
+                    reg.push_log(episode_id, format!("AVISO: {msg}")).await;
+                }
+                tracing::warn!(
+                    module = "system",
+                    episode_id = %episode_id,
+                    "{msg}"
+                );
+                notify_event(
+                    &cfg.notifications,
+                    secrets,
+                    "SeshReel — Revise antes de publicar",
+                    &msg,
+                    true,
+                )
+                .await;
+            }
+        }
+    }
+
+    let should_review = force_review
+        || overrides
+            .review_before_publish
+            .unwrap_or(cfg.rules.review_before_publish && use_ai);
     if should_review {
         let meta_path = pending_metadata_path(data_dir, episode_id);
         if let Some(parent) = meta_path.parent() {
@@ -161,14 +252,16 @@ async fn process_episode_inner(
             "Episódio pronto para revisão antes de publicar: {}",
             metadata.title
         );
-        notify_event(
-            &cfg.notifications,
-            secrets,
-            "SeshReel — Revisão pendente",
-            &metadata.title,
-            false,
-        )
-        .await;
+        if !force_review {
+            notify_event(
+                &cfg.notifications,
+                secrets,
+                "SeshReel — Revisão pendente",
+                &metadata.title,
+                false,
+            )
+            .await;
+        }
         return Ok(());
     }
 
@@ -189,6 +282,7 @@ async fn process_episode_inner(
         prepared.is_short,
         ep.destination,
         overrides.privacy_override,
+        registry,
     )
     .await
 }
@@ -334,6 +428,7 @@ async fn approve_inner(
         ep.is_short,
         ep.destination,
         overrides.privacy_override,
+        None,
     )
     .await
 }
@@ -356,6 +451,7 @@ async fn finalize_publish(
     is_short: bool,
     effective_dest: DestinationMode,
     privacy_override: Option<YoutubePrivacy>,
+    registry: Option<&ProcessingRegistry>,
 ) -> Result<(), AppError> {
     match effective_dest {
         DestinationMode::Local => {
@@ -391,6 +487,7 @@ async fn finalize_publish(
                 size_bytes,
                 is_short,
                 privacy_override,
+                registry,
             )
             .await
         }

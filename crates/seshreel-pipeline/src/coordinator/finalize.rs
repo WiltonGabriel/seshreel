@@ -1,5 +1,4 @@
 use super::SessionCoordinator;
-use super::lifecycle::InFlightGuard;
 use crate::notifications::notify_event;
 use crate::segments::{SegmentPlan, discover_session_files, plan_session_segments};
 use chrono::Utc;
@@ -205,28 +204,21 @@ impl SessionCoordinator {
                     &path_str,
                     effective_dest,
                 ) {
+                    let size_bytes = std::fs::metadata(path).map(|m| m.len() as i64).unwrap_or(0);
+                    let dur_secs = probe_video(path)
+                        .await
+                        .map(|p| p.duration_secs.round() as i64)
+                        .unwrap_or(elapsed);
+                    let _ = self
+                        .db
+                        .episodes()
+                        .update_media_info(&ep.id, dur_secs, size_bytes);
                     episode_ids.push(ep.id);
                 }
             }
 
             if !episode_ids.is_empty() {
-                let db_c = self.db.clone();
-                let secrets_c = self.secrets.clone();
-                let data_c = self.data_dir.clone();
-                let guard = InFlightGuard::acquire(&self.in_flight_tasks);
-                tokio::spawn(async move {
-                    let _guard = guard;
-                    for ep_id in episode_ids {
-                        let _ = crate::processor::process_episode(
-                            db_c.clone(),
-                            secrets_c.clone(),
-                            data_c.clone(),
-                            ep_id,
-                            true,
-                        )
-                        .await;
-                    }
-                });
+                self.enqueue_recorded_episodes(episode_ids, active.game_name.clone(), &cfg);
             }
 
             tracing::info!(

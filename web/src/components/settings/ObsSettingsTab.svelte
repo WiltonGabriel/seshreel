@@ -257,6 +257,30 @@
   />
 </div>
 
+<div class="flex items-center justify-between gap-3 rounded-2xl p-4" style="background: var(--sr-surface-low)">
+  <div class="min-w-0">
+    <span class="block text-sm">Coleção de cenas exclusiva SeshReel</span>
+    <span class="block text-[11px]" style="color: var(--sr-text-muted)">
+      Isola suas cenas pessoais e evita o popup de compartilhamento de tela (PipeWire) no Linux Wayland.
+    </span>
+  </div>
+  <ToggleSwitch
+    checked={draft.obs.use_isolated_collection ?? true}
+    label="Usar coleção exclusiva SeshReel"
+    onChange={(v) => (draft.obs.use_isolated_collection = v)}
+  />
+</div>
+
+{#if sysInfo?.obs_pipewire_hint}
+  <div
+    class="rounded-2xl px-4 py-3 text-xs leading-relaxed"
+    style="background: var(--sr-warning-soft); border: 1px solid rgba(245, 158, 11, 0.35); color: var(--sr-text)"
+  >
+    <strong style="color: var(--sr-warning)">Aviso de compartilhamento de tela (PipeWire):</strong>
+    {sysInfo.obs_pipewire_hint}
+  </div>
+{/if}
+
 <div class="flex flex-col gap-3 rounded-2xl p-4" style="background: var(--sr-surface-low); border: 1px solid var(--sr-border)">
   <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
     {resolvedLang === 'en' ? 'Audio' : 'Áudio'}

@@ -152,6 +152,79 @@
     </label>
   </div>
 
+  <!-- Pre-edit countdown and confirmation -->
+  <div class="flex flex-col gap-3 rounded-2xl p-5" style="background: var(--sr-surface-low); border: 1px solid var(--sr-border)">
+    <div>
+      <span class="sr-font-display block text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text)">
+        Antes de iniciar a edição (após gravar)
+      </span>
+      <span class="text-[11px]" style="color: var(--sr-text-muted)">
+        Evita uso brusco de CPU assim que você fecha o jogo e dá tempo para conferir o vídeo bruto na Fila.
+      </span>
+    </div>
+
+    <div class="grid gap-3 sm:grid-cols-2">
+      <label class="grid gap-1 text-xs" style="color: var(--sr-text-muted)">
+        <span class="sr-font-display font-semibold" style="color: var(--sr-text)">Ao terminar de gravar</span>
+        <select
+          value={draft.rules.post_record_edit_mode ?? 'auto_delay'}
+          onchange={(e) => {
+            draft.rules.post_record_edit_mode = (e.currentTarget as HTMLSelectElement).value as 'auto_delay' | 'wait_confirmation';
+          }}
+          class="rounded-xl px-3.5 py-2 text-sm outline-none"
+          style="background: var(--sr-surface-high); border: 1px solid var(--sr-border); color: var(--sr-text)"
+        >
+          <option value="auto_delay">Aguardar tempo e iniciar automaticamente</option>
+          <option value="wait_confirmation">Aguardar minha confirmação no app</option>
+        </select>
+      </label>
+
+      {#if (draft.rules.post_record_edit_mode ?? 'auto_delay') === 'auto_delay'}
+        <label class="grid gap-1 text-xs" style="color: var(--sr-text-muted)">
+          <span class="sr-font-display font-semibold" style="color: var(--sr-text)">Atraso antes de editar (s, mín. rec. 10s)</span>
+          <input
+            type="number"
+            min="10"
+            max="3600"
+            value={draft.rules.edit_start_delay_secs ?? 15}
+            oninput={(e) => {
+              draft.rules.edit_start_delay_secs = Math.max(0, Number((e.currentTarget as HTMLInputElement).value) || 0);
+            }}
+            class="sr-font-mono rounded-xl px-3.5 py-2 text-sm outline-none"
+            style="background: var(--sr-surface-high); border: 1px solid var(--sr-border); color: var(--sr-text)"
+          />
+        </label>
+      {/if}
+    </div>
+
+    <div class="grid gap-2.5 sm:grid-cols-3">
+      <div class="flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5" style="background: var(--sr-surface-high)">
+        <span class="text-xs">Avisar ao entrar em edição</span>
+        <ToggleSwitch
+          checked={draft.rules.notify_on_edit_start ?? true}
+          label="Notificar início da edição"
+          onChange={(v) => (draft.rules.notify_on_edit_start = v)}
+        />
+      </div>
+      <div class="flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5" style="background: var(--sr-surface-high)">
+        <span class="text-xs">Abrir app ao terminar</span>
+        <ToggleSwitch
+          checked={draft.rules.focus_window_on_record_end ?? false}
+          label="Abrir janela ao terminar gravação"
+          onChange={(v) => (draft.rules.focus_window_on_record_end = v)}
+        />
+      </div>
+      <div class="flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5" style="background: var(--sr-surface-high)">
+        <span class="text-xs">Checar tela preta/mudo antes de subir</span>
+        <ToggleSwitch
+          checked={draft.rules.pre_upload_health_check ?? true}
+          label="Checagem rápida pré-upload"
+          onChange={(v) => (draft.rules.pre_upload_health_check = v)}
+        />
+      </div>
+    </div>
+  </div>
+
   <!-- App storage quota -->
   <div class="flex flex-col gap-3 rounded-2xl p-5" style="background: var(--sr-surface-low); border: 1px solid var(--sr-border)">
     <div class="flex flex-wrap items-center justify-between gap-2">

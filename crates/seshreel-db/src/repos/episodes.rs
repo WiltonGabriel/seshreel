@@ -184,6 +184,49 @@ impl EpisodesRepo {
         })
     }
 
+    pub fn update_media_info(
+        &self,
+        id: &str,
+        duration_secs: i64,
+        file_size_bytes: i64,
+    ) -> Result<(), AppError> {
+        let now = Utc::now().to_rfc3339();
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE episodes SET duration_secs = ?1, file_size_bytes = ?2, updated_at = ?3 WHERE id = ?4",
+                rusqlite::params![duration_secs, file_size_bytes, now, id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn update_pre_edit_options(
+        &self,
+        id: &str,
+        user_context: Option<&str>,
+        overrides: Option<&EpisodeProcessingOverrides>,
+    ) -> Result<(), AppError> {
+        let now = Utc::now().to_rfc3339();
+        let ctx_clean = user_context
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let opts_json = overrides.and_then(|o| serde_json::to_string(o).ok());
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE episodes SET user_context = ?1, processing_options_json = ?2, updated_at = ?3 WHERE id = ?4",
+                rusqlite::params![ctx_clean, opts_json, now, id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn delete(&self, id: &str) -> Result<(), AppError> {
+        self.db.with_conn(|conn| {
+            conn.execute("DELETE FROM episodes WHERE id = ?1", [id])?;
+            Ok(())
+        })
+    }
+
     pub fn list_queue(&self) -> Result<Vec<Episode>, AppError> {
         self.db.with_conn(|conn| {
             let sql = format!(

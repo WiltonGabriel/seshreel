@@ -12,7 +12,9 @@ pub use audio::{
 };
 pub use client::{ObsWsClient, supports_record_split};
 pub use process::{
-    ObsProcessManager, detect_obs_software_encoder_hint, parse_obs_encoder_hint_from_ini,
+    ObsProcessManager, detect_obs_pipewire_warning, detect_obs_software_encoder_hint,
+    detect_pipewire_sources_in_scene_json, obs_collection_exists, obs_scenes_dir,
+    parse_obs_encoder_hint_from_ini,
 };
 pub use scene::{
     DEFAULT_SCENE_NAME, DEFAULT_SOURCE_NAME, ensure_game_capture_scene, fit_scene_item_to_canvas,

@@ -22,6 +22,7 @@
     DailyQuotaSummary,
     DiskStatus,
     Episode,
+    EpisodeLiveProgress,
     Game,
     LiveRecordingStatus,
     LogEvent,
@@ -67,6 +68,7 @@
     obs_connected: false
   });
   let queueItems = $state<Episode[]>([]);
+  let progressMap = $state<Record<string, EpisodeLiveProgress>>({});
   let smartPause = $state<SmartPauseStatus | null>(null);
   let games = $state<Game[]>([]);
   let historyItems = $state<Episode[]>([]);
@@ -147,6 +149,7 @@
     if (q.status === 'fulfilled') {
       recording = q.value.recording;
       queueItems = q.value.items;
+      progressMap = q.value.progress ?? {};
       smartPause = q.value.smart_pause ?? null;
     }
     if (g.status === 'fulfilled') games = g.value;
@@ -240,6 +243,7 @@
           appStorage = h.app_storage ?? null;
           recording = q.recording;
           queueItems = q.items;
+          progressMap = q.progress ?? {};
           smartPause = q.smart_pause ?? null;
           if (q.items.length < prevQueueLen) {
             void refreshHistoryAndQuota();
@@ -301,6 +305,7 @@
           {games}
           {config}
           items={queueItems}
+          {progressMap}
           {smartPause}
           {t}
           onStop={stopRecording}
@@ -318,6 +323,35 @@
             runAction(async () => {
               await api.approveEpisode(id, title, description);
               await refreshAll();
+            })}
+          onStartNow={(id, preset, ctx) =>
+            runAction(async () => {
+              await api.startEpisodeNow(id, preset, ctx);
+              await refreshAll();
+            })}
+          onSnooze={(id, secs) =>
+            runAction(async () => {
+              await api.snoozeEpisode(id, secs);
+              await refreshAll();
+            })}
+          onSkipEdit={(id) =>
+            runAction(async () => {
+              await api.skipEpisodeEdit(id);
+              await refreshAll();
+            })}
+          onTogglePause={(id) =>
+            runAction(async () => {
+              await api.toggleEpisodePause(id);
+              await refreshAll();
+            })}
+          onDiscard={(id, deleteFile) =>
+            runAction(async () => {
+              await api.discardEpisode(id, deleteFile);
+              await refreshAll();
+            })}
+          onOpenSource={(id) =>
+            runAction(async () => {
+              await api.openEpisodeFile(id, 'source');
             })}
           onOpenGames={() => (activeTab = 'jogos')}
           onImported={() => void refreshAll()}
