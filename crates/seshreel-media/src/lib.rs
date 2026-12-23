@@ -13,7 +13,8 @@ pub use editor::{
     EditOutcome, FfmpegProgressUpdate, FfmpegRunHooks, HwEncoder, KeepSegment, RenderOutcome,
     apply_video_editing, apply_video_editing_with_hooks, build_keep_segments,
     burn_subtitles_into_video, burn_subtitles_into_video_with_hooks, detect_afk_freezes,
-    detect_hw_video_encoder, detect_is_short, detect_silences, effective_cpu_threads,
+    detect_hw_video_encoder, detect_is_short, detect_silences, detect_silences_with_hooks,
+    effective_cpu_threads,
     is_full_video_span, merge_cut_intervals, parse_freezedetect_stderr,
     render_edited_video_with_hooks,
 };

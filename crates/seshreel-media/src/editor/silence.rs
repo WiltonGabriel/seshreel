@@ -1,7 +1,9 @@
+use crate::editor::progress::{
+    FfmpegRunHooks, build_low_priority_ffmpeg_command, run_ffmpeg_streaming,
+};
 use crate::installer::resolve_media_binary;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use tokio::process::Command;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KeepSegment {
@@ -9,25 +11,44 @@ pub struct KeepSegment {
     pub end: f64,
 }
 
-/// Runs FFmpeg `silencedetect` and returns `(start, end)` silence intervals in seconds.
+/// Runs FFmpeg `silencedetect` (audio-only via `-vn`) and returns `(start, end)` silence intervals in seconds.
 pub async fn detect_silences(
     video_path: &Path,
     noise_db: i32,
     min_duration_secs: f32,
 ) -> Vec<(f64, f64)> {
-    let filter = format!("silencedetect=noise={}dB:d={:.2}", noise_db, min_duration_secs.max(0.3));
-    let Ok(output) = Command::new(resolve_media_binary("ffmpeg", None))
-        .args(["-i"])
-        .arg(video_path)
-        .args(["-af", &filter, "-f", "null", "-"])
-        .output()
-        .await
-    else {
-        return Vec::new();
-    };
+    detect_silences_with_hooks(video_path, noise_db, min_duration_secs, 0.0, None).await
+}
 
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    parse_silencedetect_stderr(&stderr)
+/// Runs audio-only (`-vn`) FFmpeg `silencedetect` with low CPU priority and optional live progress/cancel hooks.
+pub async fn detect_silences_with_hooks(
+    video_path: &Path,
+    noise_db: i32,
+    min_duration_secs: f32,
+    total_duration_secs: f64,
+    hooks: Option<&FfmpegRunHooks>,
+) -> Vec<(f64, f64)> {
+    let filter = format!(
+        "silencedetect=noise={}dB:d={:.2}",
+        noise_db,
+        min_duration_secs.max(0.3)
+    );
+    let ffmpeg = resolve_media_binary("ffmpeg", None);
+    let mut cmd = build_low_priority_ffmpeg_command(&ffmpeg.to_string_lossy());
+    cmd.args([
+        "-hide_banner",
+        "-nostats",
+        "-progress",
+        "pipe:1",
+        "-i",
+    ])
+    .arg(video_path)
+    .args(["-vn", "-af", &filter, "-f", "null", "-"]);
+
+    match run_ffmpeg_streaming(&mut cmd, total_duration_secs, hooks).await {
+        Ok(stderr) => parse_silencedetect_stderr(&stderr),
+        Err(_) => Vec::new(),
+    }
 }
 
 pub fn parse_silencedetect_stderr(stderr: &str) -> Vec<(f64, f64)> {

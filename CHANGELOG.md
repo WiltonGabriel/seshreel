@@ -4,6 +4,12 @@ Todas as mudanças relevantes do **SeshReel** são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto adota [Semantic Versioning](https://semver.org/lang/pt-BR/) (`MAJOR.MINOR.PATCH`, com pré-releases `-alpha.N`, `-beta.N`, `-rc.N`).
 
+## [0.1.0-beta.6] - 2026-12-22
+
+### Correções e Desempenho
+- **`silencedetect` apenas no áudio (`-vn`) + progresso ao vivo:** corrigido bug em que o FFmpeg decodificava todos os frames de vídeo só para detectar silêncios no áudio (levando 13+ min parado em `0%` em gravações longas). Agora usa `-vn` em baixa prioridade (`nice -n 15` / `BELOW_NORMAL`), conclui em segundos e exibe progresso/logs ao vivo no inspetor da Fila com suporte a **Pausar** e **Pular edição**.
+- **Descarte limpo durante `paused_smart`:** tarefas de episódios descartados enquanto aguardam pausa inteligente encerram silenciosamente em vez de tentar ler o arquivo apagado e logar `ffprobe_failed`.
+
 ## [0.1.0-beta.5] - 2026-12-21
 
 ### Desktop (Linux e Windows)

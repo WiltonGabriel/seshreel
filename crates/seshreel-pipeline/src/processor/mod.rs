@@ -83,6 +83,13 @@ pub async fn process_episode_with_registry(
                 sync_session_state(&db, sid);
             }
         }
+        Err(e) if e.code == "episode_discarded" => {
+            tracing::info!(
+                module = "system",
+                episode_id = %episode_id,
+                "Tarefa de processamento encerrada porque o episódio foi descartado."
+            );
+        }
         Err(e) => {
             let _ = db.episodes().mark_failed(&episode_id, e);
             if let Some(sid) = session_id.as_deref() {
@@ -320,6 +327,13 @@ pub async fn approve_and_publish_episode(
             if let Some(sid) = session_id.as_deref() {
                 sync_session_state(&db, sid);
             }
+        }
+        Err(e) if e.code == "episode_discarded" => {
+            tracing::info!(
+                module = "system",
+                episode_id = %episode_id,
+                "Tarefa de processamento encerrada porque o episódio foi descartado."
+            );
         }
         Err(e) => {
             let _ = db.episodes().mark_failed(&episode_id, e);

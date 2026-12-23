@@ -156,6 +156,13 @@ pub(crate) async fn prepare_episode_media(
             if !status.paused {
                 break;
             }
+            if db.episodes().get(episode_id).ok().flatten().is_none() {
+                return Err(AppError::storage(
+                    "episode_discarded",
+                    "Episódio descartado enquanto aguardava pausa inteligente",
+                    "Nenhuma ação necessária.",
+                ));
+            }
             let _ = db
                 .episodes()
                 .update_state(episode_id, EpisodeState::Processing, Some("paused_smart"));

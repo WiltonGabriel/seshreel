@@ -10,7 +10,7 @@ pub use render::{
     HwEncoder, RenderOutcome, detect_hw_video_encoder, effective_cpu_threads, is_full_video_span,
     render_edited_video, render_edited_video_with_hooks,
 };
-pub use silence::{KeepSegment, build_keep_segments, detect_silences};
+pub use silence::{KeepSegment, build_keep_segments, detect_silences, detect_silences_with_hooks};
 pub use subtitles::{
     burn_subtitles_into_video, burn_subtitles_into_video_with_hooks, escape_subtitles_filter_path,
 };
@@ -112,7 +112,17 @@ pub async fn apply_video_editing_with_hooks(
             })
             .collect()
     } else if trim_edges || cut_middle {
-        let silences = detect_silences(input_path, cfg.silence_noise_db, cfg.min_silence_secs).await;
+        if let Some(cb) = hooks.and_then(|h| h.on_log_line.as_ref()) {
+            cb("Analisando silêncios no áudio (-vn, sem decodificar vídeo)...".to_string());
+        }
+        let silences = detect_silences_with_hooks(
+            input_path,
+            cfg.silence_noise_db,
+            cfg.min_silence_secs,
+            probe.duration_secs,
+            hooks,
+        )
+        .await;
         build_keep_segments(probe.duration_secs, &silences, trim_edges, cut_middle, 0.25)
     } else {
         vec![KeepSegment {
