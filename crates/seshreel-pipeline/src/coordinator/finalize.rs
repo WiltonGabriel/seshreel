@@ -68,7 +68,7 @@ impl SessionCoordinator {
         };
 
         // Brief wait so OBS flushes remuxed/finalized files before snapshot diff.
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
 
         let elapsed = (Utc::now() - active.started_at).num_seconds().max(0);
         let cfg = self.db.settings().load_config().unwrap_or_default();
@@ -162,6 +162,7 @@ impl SessionCoordinator {
                                 final_paths.push(merged);
                             }
                             Err(e) => {
+                                let _ = std::fs::remove_file(&merged);
                                 tracing::warn!(
                                     module = "ffmpeg",
                                     session_id = %active.session_id,
@@ -239,6 +240,86 @@ impl SessionCoordinator {
                 .stop_if_launched_by_us_async()
                 .await;
         }
+
+        Ok(())
+    }
+
+    /// Cancels a pending countdown or active recording session without queueing it,
+    /// optionally deleting any recorded video files from disk.
+    pub(crate) async fn cancel_recording_session(
+        &self,
+        delete_file: bool,
+    ) -> Result<(), AppError> {
+        let _guard = self.transition_lock.lock().await;
+
+        if let Some(mut pending) = self.pending_start.lock().await.take()
+            && let Some(tx) = pending.cancel_tx.take()
+        {
+            let _ = tx.send(());
+            self.session_ended_flag.store(true, Ordering::Release);
+            tracing::info!(
+                module = "obs",
+                "Gravação agendada de '{}' cancelada.",
+                pending.game_name
+            );
+            return Ok(());
+        }
+
+        let active = self.active.lock().await.take();
+        let Some(active) = active else {
+            return Ok(());
+        };
+
+        self.session_ended_flag.store(true, Ordering::Release);
+
+        let client = self.obs_client.lock().await.take();
+        let output_path = if let Some(c) = client {
+            let res = c.stop_record().await.unwrap_or(None);
+            let _ = c.disconnect().await;
+            res
+        } else {
+            None
+        };
+
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        let elapsed = (Utc::now() - active.started_at).num_seconds().max(0);
+        let cfg = self.db.settings().load_config().unwrap_or_default();
+        let session_files = discover_session_files(
+            active.obs_record_dir.as_deref(),
+            &active.pre_existing_files,
+            output_path.as_deref(),
+        );
+
+        if delete_file {
+            for f in &session_files {
+                let _ = std::fs::remove_file(f);
+            }
+        }
+
+        let _ = self
+            .db
+            .sessions()
+            .finish(&active.session_id, SessionState::Discarded, elapsed);
+
+        self.invalidate_storage_cache().await;
+
+        if active.obs_launched_by_us && cfg.obs.auto_close {
+            self.obs_process
+                .lock()
+                .await
+                .stop_if_launched_by_us_async()
+                .await;
+        }
+
+        tracing::info!(
+            module = "obs",
+            session_id = %active.session_id,
+            "Gravação de '{}' cancelada ({elapsed}s, {} arquivo(s) {}).",
+            active.game_name,
+            session_files.len(),
+            if delete_file { "excluído(s)" } else { "mantido(s)" }
+        );
 
         Ok(())
     }

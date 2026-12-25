@@ -1,5 +1,4 @@
 use super::SessionCoordinator;
-use super::lifecycle::InFlightGuard;
 use crate::segments::dedupe_remux_pairs;
 use chrono::{DateTime, Utc};
 use seshreel_core::{AppError, EpisodeState, RecoverableRecording, SessionState};
@@ -155,6 +154,27 @@ impl SessionCoordinator {
             }
         }
 
+        // Sweep stale in-flight episodes FIRST so newly recovered recordings below
+        // are never immediately stamped `recovered_after_crash`.
+        if let Ok(queued) = self.db.episodes().list_queue() {
+            for ep in queued {
+                let is_in_flight =
+                    matches!(ep.state, EpisodeState::Processing | EpisodeState::Uploading);
+                let is_paused = matches!(
+                    ep.substate.as_deref(),
+                    Some("awaiting_review") | Some("paused_quota")
+                );
+                if is_in_flight && !is_paused {
+                    let err = AppError::system(
+                        "recovered_after_crash",
+                        "Processamento interrompido antes de concluir (reinício ou fechamento do app)",
+                        "Clique em Retentar para continuar.",
+                    );
+                    let _ = self.db.episodes().mark_failed(&ep.id, &err);
+                }
+            }
+        }
+
         if let Ok(stale) = self.db.sessions().find_recording_sessions() {
             for session in stale {
                 let started_dt = DateTime::parse_from_rfc3339(&session.started_at)
@@ -225,25 +245,17 @@ impl SessionCoordinator {
                     }
 
                     if !episode_ids.is_empty()
-                        && let Ok(handle) = tokio::runtime::Handle::try_current()
+                        && tokio::runtime::Handle::try_current().is_ok()
                     {
-                        let db_c = self.db.clone();
-                        let secrets_c = self.secrets.clone();
-                        let data_c = self.data_dir.clone();
-                        let guard = InFlightGuard::acquire(&self.in_flight_tasks);
-                        handle.spawn(async move {
-                            let _guard = guard;
-                            for ep_id in episode_ids {
-                                let _ = crate::processor::process_episode(
-                                    db_c.clone(),
-                                    secrets_c.clone(),
-                                    data_c.clone(),
-                                    ep_id,
-                                    true,
-                                )
-                                .await;
-                            }
-                        });
+                        let game_name = self
+                            .db
+                            .games()
+                            .get(session.game_id)
+                            .ok()
+                            .flatten()
+                            .map(|g| g.name)
+                            .unwrap_or_else(|| format!("Sessão {}", session.game_id));
+                        self.enqueue_recorded_episodes(episode_ids, game_name, &cfg);
                     }
                     continue;
                 }
@@ -274,25 +286,6 @@ impl SessionCoordinator {
                     game_name,
                     record_dirs.len()
                 );
-            }
-        }
-
-        if let Ok(queued) = self.db.episodes().list_queue() {
-            for ep in queued {
-                let is_in_flight =
-                    matches!(ep.state, EpisodeState::Processing | EpisodeState::Uploading);
-                let is_paused = matches!(
-                    ep.substate.as_deref(),
-                    Some("awaiting_review") | Some("paused_quota")
-                );
-                if is_in_flight && !is_paused {
-                    let err = AppError::system(
-                        "recovered_after_crash",
-                        "Processamento interrompido antes de concluir (reinício ou fechamento do app)",
-                        "Clique em Retentar para continuar.",
-                    );
-                    let _ = self.db.episodes().mark_failed(&ep.id, &err);
-                }
             }
         }
     }

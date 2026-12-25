@@ -150,6 +150,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     microphone_device: null
   },
   rules: {
+    recording_enabled: true,
     split_interval_mins: 60,
     short_tail_merge_mins: 15,
     min_session_discard_secs: 120,

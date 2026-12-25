@@ -7,7 +7,7 @@
 
 Aplicativo **open source (GNU AGPLv3)** para **Linux, Windows e Android** que grava sessões automaticamente via **OBS Studio**, edita vídeos com FFmpeg (Desktop) ou Media3 Transformer (Android), gera títulos/descrições/capítulos e capas profissionais com IA e publica de forma segura no **YouTube** (sempre **Privado** ou **Não listado**).
 
-> **Versão atual:** **`v0.1.0-beta.4`** (beta pública — Desktop Linux/Windows + Android).
+> **Versão atual:** **`v0.1.0-beta.7`** (beta pública — Desktop Linux/Windows + Android).
 
 ## Plataformas
 
@@ -27,6 +27,7 @@ Cada release acompanha o arquivo `SHA256SUMS.txt` para conferência de integrida
 ## Principais recursos
 
 - **Central de Upload em todas as plataformas:** escolha entre **Editar + IA** (processamento completo), **Já pronto** (pula a edição e envia direto) ou **Só editar** (salva localmente sem publicar).
+- **Controle total na Fila:** interruptor **Ligado/Desligado** no Desktop (respeitado inclusive por `seshreel run` na Steam), **corte automático resiliente** no OBS (nativo ou fallback seguro preservando áudio isolado) e **cancelamento com opção de excluir arquivo** em qualquer etapa no Desktop e no Android.
 - **Segurança no YouTube:** upload **sempre** como **Privado** ou **Não listado** (o app nunca publica diretamente como Público).
 - **Prompts totalmente editáveis:** customize os *system prompts* de metadados, edição de vídeo e capa direto em **Ajustes**.
 - **Suporte a Shorts e vídeos longos:** detecção automática de duração/orientação e aplicação de `#Shorts` com capa personalizada.

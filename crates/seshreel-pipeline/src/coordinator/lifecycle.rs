@@ -100,6 +100,9 @@ impl SessionCoordinator {
             let mut ticker = tokio::time::interval(Duration::from_secs(4));
             loop {
                 ticker.tick().await;
+                if self.is_splitting.load(Ordering::Acquire) {
+                    continue;
+                }
                 let snapshot = {
                     let guard = self.active.lock().await;
                     guard.as_ref().map(|a| {

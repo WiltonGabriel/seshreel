@@ -1,5 +1,6 @@
 use seshreel_core::{AppError, EditingPreset, EpisodeLiveProgress};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{Mutex, mpsc, watch};
@@ -23,6 +24,8 @@ pub(crate) struct EpisodeJobRuntime {
     pub active_pid: Option<u32>,
     pub cancel_tx: watch::Sender<bool>,
     pub skip_edit_flag: Arc<AtomicBool>,
+    pub discarded_flag: Arc<AtomicBool>,
+    pub delete_on_discard_paths: Vec<PathBuf>,
     pub pre_edit_tx: Option<mpsc::UnboundedSender<PreEditCommand>>,
 }
 
@@ -54,6 +57,8 @@ impl ProcessingRegistry {
                 active_pid: None,
                 cancel_tx,
                 skip_edit_flag: Arc::new(AtomicBool::new(false)),
+                discarded_flag: Arc::new(AtomicBool::new(false)),
+                delete_on_discard_paths: Vec::new(),
                 pre_edit_tx: None,
             },
         );
@@ -78,6 +83,8 @@ impl ProcessingRegistry {
                     active_pid: None,
                     cancel_tx,
                     skip_edit_flag: Arc::new(AtomicBool::new(false)),
+                    discarded_flag: Arc::new(AtomicBool::new(false)),
+                    delete_on_discard_paths: Vec::new(),
                     pre_edit_tx: Some(tx),
                 },
             );
@@ -96,12 +103,17 @@ impl ProcessingRegistry {
 
     pub async fn reset_cancel(&self, episode_id: &str) -> watch::Receiver<bool> {
         let mut map = self.inner.lock().await;
-        let (cancel_tx, cancel_rx) = watch::channel(false);
         if let Some(job) = map.get_mut(episode_id) {
+            if job.discarded_flag.load(Ordering::Acquire) {
+                let (_tx, rx) = watch::channel(true);
+                return rx;
+            }
+            let (cancel_tx, cancel_rx) = watch::channel(false);
             job.cancel_tx = cancel_tx;
             job.skip_edit_flag.store(false, Ordering::Release);
             cancel_rx
         } else {
+            let (cancel_tx, cancel_rx) = watch::channel(false);
             map.insert(
                 episode_id.to_string(),
                 EpisodeJobRuntime {
@@ -113,6 +125,8 @@ impl ProcessingRegistry {
                     active_pid: None,
                     cancel_tx,
                     skip_edit_flag: Arc::new(AtomicBool::new(false)),
+                    discarded_flag: Arc::new(AtomicBool::new(false)),
+                    delete_on_discard_paths: Vec::new(),
                     pre_edit_tx: None,
                 },
             );
@@ -141,6 +155,8 @@ impl ProcessingRegistry {
                     active_pid: None,
                     cancel_tx,
                     skip_edit_flag: Arc::new(AtomicBool::new(false)),
+                    discarded_flag: Arc::new(AtomicBool::new(false)),
+                    delete_on_discard_paths: Vec::new(),
                     pre_edit_tx: None,
                 },
             );
@@ -178,6 +194,69 @@ impl ProcessingRegistry {
         let map = self.inner.lock().await;
         map.get(episode_id)
             .is_some_and(|j| j.skip_edit_flag.load(Ordering::Acquire))
+    }
+
+    pub async fn is_discarded(&self, episode_id: &str) -> bool {
+        let map = self.inner.lock().await;
+        map.get(episode_id)
+            .is_some_and(|j| j.discarded_flag.load(Ordering::Acquire))
+    }
+
+    pub async fn cancel_receiver(&self, episode_id: &str) -> watch::Receiver<bool> {
+        let mut map = self.inner.lock().await;
+        if let Some(job) = map.get(episode_id) {
+            return job.cancel_tx.subscribe();
+        }
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        map.insert(
+            episode_id.to_string(),
+            EpisodeJobRuntime {
+                progress: EpisodeLiveProgress {
+                    episode_id: episode_id.to_string(),
+                    stage: "processing".to_string(),
+                    ..EpisodeLiveProgress::default()
+                },
+                active_pid: None,
+                cancel_tx,
+                skip_edit_flag: Arc::new(AtomicBool::new(false)),
+                discarded_flag: Arc::new(AtomicBool::new(false)),
+                delete_on_discard_paths: Vec::new(),
+                pre_edit_tx: None,
+            },
+        );
+        cancel_rx
+    }
+
+    pub async fn mark_discarded(
+        &self,
+        episode_id: &str,
+        delete_file: bool,
+        paths_to_delete: Vec<PathBuf>,
+    ) -> bool {
+        let mut map = self.inner.lock().await;
+        let Some(job) = map.get_mut(episode_id) else {
+            return false;
+        };
+        job.discarded_flag.store(true, Ordering::Release);
+        if delete_file {
+            job.delete_on_discard_paths = paths_to_delete;
+        }
+        let _ = job.cancel_tx.send(true);
+        #[cfg(unix)]
+        if let Some(pid) = job.active_pid {
+            send_unix_signal(pid, "-CONT");
+        }
+        if let Some(tx) = &job.pre_edit_tx {
+            let _ = tx.send(PreEditCommand::Discard { delete_file });
+        }
+        true
+    }
+
+    pub async fn take_discard_delete_paths(&self, episode_id: &str) -> Vec<PathBuf> {
+        let mut map = self.inner.lock().await;
+        map.get_mut(episode_id)
+            .map(|j| std::mem::take(&mut j.delete_on_discard_paths))
+            .unwrap_or_default()
     }
 
     pub async fn skip_edit(&self, episode_id: &str) -> Result<(), AppError> {
@@ -287,6 +366,7 @@ impl ProcessingRegistry {
     pub async fn snapshot_all(&self) -> HashMap<String, EpisodeLiveProgress> {
         let map = self.inner.lock().await;
         map.iter()
+            .filter(|(_, v)| !v.discarded_flag.load(Ordering::Acquire))
             .map(|(k, v)| (k.clone(), v.progress.clone()))
             .collect()
     }

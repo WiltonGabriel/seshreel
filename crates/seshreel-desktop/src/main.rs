@@ -203,8 +203,10 @@ async fn main() {
             commands::get_game_memory,
             commands::open_game_folder,
             commands::get_queue,
+            commands::set_recording_enabled,
             commands::start_manual_recording,
             commands::stop_recording,
+            commands::cancel_recording,
             commands::retry_episode,
             commands::publish_without_ai,
             commands::approve_episode,
@@ -283,6 +285,8 @@ async fn main() {
                                 } else {
                                     "SeshReel — Processando...".to_string()
                                 }
+                            } else if !live.recording_enabled {
+                                "SeshReel — Desligado (não grava)".to_string()
                             } else {
                                 "SeshReel — Pronto".to_string()
                             }

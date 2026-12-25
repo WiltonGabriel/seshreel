@@ -26,7 +26,13 @@ pub const KNOWN_SECRET_KEYS: &[&str] = &[
 #[async_trait]
 pub trait CoordinatorHandle: Send + Sync {
     async fn live_status(&self) -> LiveRecordingStatus;
+    async fn set_recording_enabled(&self, enabled: bool) -> Result<bool, AppError> {
+        Ok(enabled)
+    }
     async fn stop_active_recording(&self) -> Result<(), AppError>;
+    async fn cancel_active_recording(&self, _delete_file: bool) -> Result<(), AppError> {
+        Ok(())
+    }
     async fn start_manual_recording(&self, game_id: i64) -> Result<String, AppError>;
     async fn retry_episode_ai(&self, episode_id: &str) -> Result<(), AppError>;
     async fn publish_episode_without_ai(&self, episode_id: &str) -> Result<(), AppError>;

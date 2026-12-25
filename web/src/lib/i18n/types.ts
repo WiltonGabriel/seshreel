@@ -48,6 +48,18 @@ export interface TranslationDict {
     failed: string;
     done: string;
     youtubePrivate: string;
+    recordingOn: string;
+    recordingOff: string;
+    recordingOffHint: string;
+    toggleRecordingLabel: string;
+    cancelTitle: string;
+    cancelAction: string;
+    cancelKeepFileHint: string;
+    cancelDeleteCheckbox: string;
+    cancelDeleteHint: string;
+    cancelConfirmOnly: string;
+    cancelConfirmDelete: string;
+    cancelBack: string;
   };
   games: {
     title: string;

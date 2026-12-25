@@ -88,6 +88,22 @@ export const queueApi = {
           body: JSON.stringify({ game_id: gameId })
         }),
 
+  setRecordingEnabled: (enabled: boolean) =>
+    isTauri()
+      ? tauriCall<{ recording_enabled: boolean }>('set_recording_enabled', { enabled })
+      : httpRequest<{ recording_enabled: boolean }>('/api/recording/enabled', {
+          method: 'POST',
+          body: JSON.stringify({ enabled })
+        }),
+
+  cancelRecording: (deleteFile = false) =>
+    isTauri()
+      ? tauriCall<{ cancelled: boolean }>('cancel_recording', { delete_file: deleteFile })
+      : httpRequest<{ cancelled: boolean }>('/api/recording/cancel', {
+          method: 'POST',
+          body: JSON.stringify({ delete_file: deleteFile })
+        }),
+
   stopRecording: () =>
     isTauri()
       ? tauriCall<{ stopped: boolean }>('stop_recording')

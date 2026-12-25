@@ -119,6 +119,32 @@ pub async fn start_manual_recording(
     Ok(json!({ "started": true, "session_id": session_id }))
 }
 
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_recording_enabled(
+    state: State<'_, DesktopState>,
+    enabled: bool,
+) -> Result<Value, ErrorPayload> {
+    let next = state
+        .coordinator
+        .set_recording_enabled(enabled)
+        .await
+        .map_err(err_payload)?;
+    Ok(json!({ "recording_enabled": next }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn cancel_recording(
+    state: State<'_, DesktopState>,
+    delete_file: Option<bool>,
+) -> Result<Value, ErrorPayload> {
+    state
+        .coordinator
+        .cancel_active_recording(delete_file.unwrap_or(false))
+        .await
+        .map_err(err_payload)?;
+    Ok(json!({ "cancelled": true }))
+}
+
 #[tauri::command]
 pub async fn stop_recording(state: State<'_, DesktopState>) -> Result<Value, ErrorPayload> {
     state

@@ -48,9 +48,9 @@ pub async fn concat_segments(segments: &[PathBuf], output: &Path) -> Result<(), 
     })?;
 
     let status = Command::new(resolve_media_binary("ffmpeg", None))
-        .args(["-y", "-f", "concat", "-safe", "0", "-i"])
+        .args(["-y", "-fflags", "+genpts", "-f", "concat", "-safe", "0", "-i"])
         .arg(&list_path)
-        .args(["-c", "copy"])
+        .args(["-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart"])
         .arg(output)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -75,6 +75,19 @@ pub async fn concat_segments(segments: &[PathBuf], output: &Path) -> Result<(), 
             "concat_failed",
             format!("FFmpeg falhou ao unir segmentos: {}", stderr.chars().take(240).collect::<String>()),
             "Verifique se todos os segmentos possuem o mesmo codec e resolução.",
+        ));
+    }
+
+    let valid_size = output
+        .metadata()
+        .map(|m| m.len() > 0)
+        .unwrap_or(false);
+    if !valid_size {
+        return Err(AppError::new(
+            ErrorModule::Ffmpeg,
+            "concat_empty_output",
+            "FFmpeg concluiu a junção, mas o arquivo final está vazio ou ausente",
+            "Verifique o espaço em disco e os segmentos originais.",
         ));
     }
 

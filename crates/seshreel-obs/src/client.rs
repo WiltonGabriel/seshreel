@@ -317,13 +317,55 @@ impl ObsController for ObsWsClient {
     async fn split_record_file(&self) -> Result<(), AppError> {
         let guard = self.client.lock().await;
         let client = guard.as_ref().ok_or_else(not_connected_err)?;
-        client.recording().split_file().await.map_err(|e| {
+        if let Ok(()) = client.recording().split_file().await {
+            return Ok(());
+        }
+
+        // Audio-safe Stop + Restart fallback when OBS rejects native SplitRecordFile
+        // (e.g. hybrid_mp4/manual settings without OBS auto-split enabled).
+        // Intentionally preserves `saved_global_mutes` and `audio_isolator` so game audio never breaks.
+        tracing::info!(
+            module = "obs",
+            "SplitRecordFile nativo indisponível no OBS — rotacionando segmento via Parar + Iniciar (áudio isolado preservado)."
+        );
+
+        client.recording().stop().await.map_err(|e| {
             AppError::obs(
-                "obs_split_unsupported",
-                format!("OBS não executou SplitRecordFile: {e}"),
-                "Ative 'Dividir arquivo automaticamente' em Saída > Gravação ou use MKV/Hybrid MP4 no OBS 30.2+.",
+                "obs_split_restart_failed",
+                format!("Falha ao parar gravação para corte automático: {e}"),
+                "Verifique o status da gravação no OBS.",
             )
-        })
+        })?;
+
+        let mut stopped = false;
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            if let Ok(status) = client.recording().status().await
+                && !status.active
+            {
+                stopped = true;
+                break;
+            }
+        }
+        if !stopped {
+            return Err(AppError::obs(
+                "obs_split_restart_failed",
+                "OBS não confirmou parada dentro de 6s durante corte automático",
+                "Verifique se o OBS está respondendo normalmente.",
+            ));
+        }
+
+        // Advance >= 1s so OBS timestamped filenames (%YYYY-%MM-%DD %HH-%mm-%ss) never collide.
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+
+        client.recording().start().await.map_err(|e| {
+            AppError::obs(
+                "obs_split_restart_failed",
+                format!("Falha ao retomar gravação após corte automático: {e}"),
+                "Verifique se há espaço em disco e se o OBS está pronto para gravar.",
+            )
+        })?;
+        Ok(())
     }
 
     async fn stop_record(&self) -> Result<Option<String>, AppError> {

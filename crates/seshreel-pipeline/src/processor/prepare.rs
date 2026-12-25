@@ -1,4 +1,4 @@
-use super::{MAX_AI_AUDIO_BYTES, pending_video_path};
+use super::{MAX_AI_AUDIO_BYTES, ensure_not_discarded, pending_video_path};
 use crate::coordinator::progress::ProcessingRegistry;
 use crate::notifications::notify_event;
 use seshreel_ai::{format_srt, generate_edit_plan, transcribe_audio_to_cues};
@@ -156,13 +156,7 @@ pub(crate) async fn prepare_episode_media(
             if !status.paused {
                 break;
             }
-            if db.episodes().get(episode_id).ok().flatten().is_none() {
-                return Err(AppError::storage(
-                    "episode_discarded",
-                    "Episódio descartado enquanto aguardava pausa inteligente",
-                    "Nenhuma ação necessária.",
-                ));
-            }
+            ensure_not_discarded(db, registry, episode_id).await?;
             let _ = db
                 .episodes()
                 .update_state(episode_id, EpisodeState::Processing, Some("paused_smart"));
@@ -172,16 +166,40 @@ pub(crate) async fn prepare_episode_media(
                     p.paused_by_game = true;
                 })
                 .await;
+                let mut cancel_rx = reg.cancel_receiver(episode_id).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+                    _ = async {
+                        loop {
+                            if cancel_rx.changed().await.is_err() {
+                                std::future::pending::<()>().await;
+                            }
+                            if *cancel_rx.borrow_and_update() && reg.is_discarded(episode_id).await {
+                                break;
+                            }
+                        }
+                    } => {
+                        return Err(AppError::storage(
+                            "episode_discarded",
+                            "Episódio cancelado pelo usuário",
+                            "Nenhuma ação necessária.",
+                        ));
+                    }
+                }
+            } else {
+                tokio::time::sleep(Duration::from_secs(5)).await;
             }
-            tokio::time::sleep(Duration::from_secs(5)).await;
         }
     }
+
+    ensure_not_discarded(db, registry, episode_id).await?;
 
     let _ = db
         .episodes()
         .update_state(episode_id, EpisodeState::Processing, Some("probing"));
 
     let mut probe = probe_video(source_path).await?;
+    ensure_not_discarded(db, registry, episode_id).await?;
     let _ = db
         .episodes()
         .update_media_info(episode_id, probe.duration_secs.round() as i64, probe.size_bytes as i64);
@@ -292,6 +310,8 @@ pub(crate) async fn prepare_episode_media(
             None
         };
 
+        ensure_not_discarded(db, registry, episode_id).await?;
+
         let hooks = build_hooks(registry, episode_id, "editing").await;
         let pause_guard = spawn_mid_edit_game_pause_guard(db, cfg, registry, episode_id);
         let edited_out = pending_video_path(data_dir, episode_id);
@@ -343,6 +363,8 @@ pub(crate) async fn prepare_episode_media(
                 edited_audio_hint = edit_plan_audio;
             }
             Err(e) => {
+                // Check discard BEFORE skip_edit/ffmpeg_cancelled so a cancel is never treated as "skip edit".
+                ensure_not_discarded(db, registry, episode_id).await?;
                 let skipped = if let Some(reg) = registry {
                     reg.is_skip_edit(episode_id).await
                 } else {
@@ -376,6 +398,7 @@ pub(crate) async fn prepare_episode_media(
     }
 
     // Extract metadata audio from `working_video` (post-edit) so chapter timestamps match frames!
+    ensure_not_discarded(db, registry, episode_id).await?;
     let audio_path = if use_ai && cfg.ai.analyze_audio {
         if let Some(reuse) = edited_audio_hint {
             Some(reuse)
@@ -420,8 +443,10 @@ pub(crate) async fn prepare_episode_media(
         };
 
         if let Some(sub_audio_path) = sub_audio {
+            ensure_not_discarded(db, registry, episode_id).await?;
             match transcribe_audio_to_cues(&cfg.ai, api_key.clone(), &sub_audio_path, probe.duration_secs).await {
                 Ok(cues) if !cues.is_empty() => {
+                    ensure_not_discarded(db, registry, episode_id).await?;
                     let cue_count = cues.len();
                     let srt_path = tmp_dir.join("subtitles.srt");
                     let srt_text = format_srt(&cues);
@@ -459,6 +484,7 @@ pub(crate) async fn prepare_episode_media(
                                 );
                             }
                             Err(e) => {
+                                ensure_not_discarded(db, registry, episode_id).await?;
                                 tracing::warn!(
                                     module = "ffmpeg",
                                     episode_id = %episode_id,
@@ -494,6 +520,8 @@ pub(crate) async fn prepare_episode_media(
         }
     }
 
+    ensure_not_discarded(db, registry, episode_id).await?;
+
     let _ = db
         .episodes()
         .update_state(episode_id, EpisodeState::Processing, Some("extracting_frames"));
@@ -515,6 +543,8 @@ pub(crate) async fn prepare_episode_media(
         cfg.ai.frame_count.clamp(1, 30),
     )
     .await?;
+
+    ensure_not_discarded(db, registry, episode_id).await?;
 
     Ok(PreparedMedia {
         working_video,

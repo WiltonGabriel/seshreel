@@ -123,6 +123,14 @@ pub async fn apply_video_editing_with_hooks(
             hooks,
         )
         .await;
+        if is_cancelled(hooks) {
+            return Err(AppError::new(
+                seshreel_core::ErrorModule::Ffmpeg,
+                "ffmpeg_cancelled",
+                "Edição cancelada pelo usuário",
+                "Prosseguindo sem a etapa cancelada.",
+            ));
+        }
         build_keep_segments(probe.duration_secs, &silences, trim_edges, cut_middle, 0.25)
     } else {
         vec![KeepSegment {
@@ -140,6 +148,14 @@ pub async fn apply_video_editing_with_hooks(
         }
         let freezes =
             detect_afk_freezes(input_path, cfg.afk_min_secs, probe.duration_secs, hooks).await;
+        if is_cancelled(hooks) {
+            return Err(AppError::new(
+                seshreel_core::ErrorModule::Ffmpeg,
+                "ffmpeg_cancelled",
+                "Edição cancelada pelo usuário",
+                "Prosseguindo sem a etapa cancelada.",
+            ));
+        }
         if !freezes.is_empty() {
             if let Some(cb) = hooks.and_then(|h| h.on_log_line.as_ref()) {
                 cb(format!(
@@ -197,6 +213,12 @@ pub async fn apply_video_editing_with_hooks(
         segments_kept: keep_segments.len(),
         encoder_used: rendered.encoder_used,
     })
+}
+
+fn is_cancelled(hooks: Option<&FfmpegRunHooks>) -> bool {
+    hooks
+        .and_then(|h| h.cancel_rx.as_ref())
+        .is_some_and(|rx| *rx.borrow())
 }
 
 #[cfg(test)]

@@ -37,6 +37,39 @@ pub(crate) fn pending_video_path(data_dir: &Path, episode_id: &str) -> PathBuf {
     data_dir.join("tmp").join(episode_id).join("edited.mp4")
 }
 
+pub(crate) async fn ensure_not_discarded(
+    db: &Database,
+    registry: Option<&ProcessingRegistry>,
+    episode_id: &str,
+) -> Result<(), AppError> {
+    let discarded = if let Some(reg) = registry {
+        reg.is_discarded(episode_id).await
+    } else {
+        false
+    };
+    if discarded || db.episodes().get(episode_id).ok().flatten().is_none() {
+        return Err(AppError::storage(
+            "episode_discarded",
+            "Episódio cancelado pelo usuário",
+            "Nenhuma ação necessária.",
+        ));
+    }
+    Ok(())
+}
+
+async fn cleanup_discarded_episode(
+    data_dir: &Path,
+    episode_id: &str,
+    registry: Option<&ProcessingRegistry>,
+) {
+    let _ = std::fs::remove_dir_all(data_dir.join("tmp").join(episode_id));
+    if let Some(reg) = registry {
+        for path in reg.take_discard_delete_paths(episode_id).await {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// Processes a recorded or imported episode end-to-end, guaranteeing `mark_failed` + notification
 /// on every error path so episodes never get stuck as `processing` forever.
 pub async fn process_episode(
@@ -90,6 +123,14 @@ pub async fn process_episode_with_registry(
                 "Tarefa de processamento encerrada porque o episódio foi descartado."
             );
         }
+        Err(e) if e.code == "episode_discarded" => {
+            cleanup_discarded_episode(&data_dir, &episode_id, registry.as_ref()).await;
+            tracing::info!(
+                module = "system",
+                episode_id = %episode_id,
+                "Tarefa de processamento encerrada porque o episódio foi descartado."
+            );
+        }
         Err(e) => {
             let _ = db.episodes().mark_failed(&episode_id, e);
             if let Some(sid) = session_id.as_deref() {
@@ -127,6 +168,8 @@ async fn process_episode_inner(
     registry: Option<&ProcessingRegistry>,
     is_game_recording: bool,
 ) -> Result<(), AppError> {
+    ensure_not_discarded(db, registry, episode_id).await?;
+
     let ep = db.episodes().get(episode_id)?.ok_or_else(|| {
         AppError::storage(
             "episode_not_found",
@@ -163,6 +206,8 @@ async fn process_episode_inner(
     )
     .await?;
 
+    ensure_not_discarded(db, registry, episode_id).await?;
+
     if let Some(reg) = registry {
         reg.update_progress(episode_id, |p| {
             p.stage = if use_ai {
@@ -178,19 +223,62 @@ async fn process_episode_inner(
         .await;
     }
 
-    let (metadata, thumb_opt) = metadata::generate_metadata_and_thumbnail(
-        db,
-        cfg,
-        data_dir,
-        episode_id,
-        &ep,
-        &game,
-        &overrides,
-        &prepared,
-        api_key.as_deref(),
-        use_ai,
-    )
-    .await?;
+    let (metadata, thumb_opt) = if let Some(reg) = registry {
+        let mut cancel_rx = reg.cancel_receiver(episode_id).await;
+        if *cancel_rx.borrow() && reg.is_discarded(episode_id).await {
+            return Err(AppError::storage(
+                "episode_discarded",
+                "Episódio cancelado pelo usuário",
+                "Nenhuma ação necessária.",
+            ));
+        }
+        tokio::select! {
+            res = metadata::generate_metadata_and_thumbnail(
+                db,
+                cfg,
+                data_dir,
+                episode_id,
+                &ep,
+                &game,
+                &overrides,
+                &prepared,
+                api_key.as_deref(),
+                use_ai,
+            ) => res?,
+            _ = async {
+                loop {
+                    if cancel_rx.changed().await.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                    if *cancel_rx.borrow_and_update() && reg.is_discarded(episode_id).await {
+                        break;
+                    }
+                }
+            } => {
+                return Err(AppError::storage(
+                    "episode_discarded",
+                    "Episódio cancelado pelo usuário",
+                    "Nenhuma ação necessária.",
+                ));
+            }
+        }
+    } else {
+        metadata::generate_metadata_and_thumbnail(
+            db,
+            cfg,
+            data_dir,
+            episode_id,
+            &ep,
+            &game,
+            &overrides,
+            &prepared,
+            api_key.as_deref(),
+            use_ai,
+        )
+        .await?
+    };
+
+    ensure_not_discarded(db, registry, episode_id).await?;
 
     let mut force_review = false;
     if cfg.rules.pre_upload_health_check
@@ -238,6 +326,8 @@ async fn process_episode_inner(
         }
     }
 
+    ensure_not_discarded(db, registry, episode_id).await?;
+
     let should_review = force_review
         || overrides
             .review_before_publish
@@ -272,6 +362,8 @@ async fn process_episode_inner(
         return Ok(());
     }
 
+    ensure_not_discarded(db, registry, episode_id).await?;
+
     finalize_publish(
         db,
         secrets,
@@ -302,6 +394,7 @@ pub async fn approve_and_publish_episode(
     episode_id: String,
     title_override: Option<String>,
     description_override: Option<String>,
+    registry: Option<ProcessingRegistry>,
 ) -> Result<(), AppError> {
     let cfg = db.settings().load_config().unwrap_or_default();
     let session_id = db
@@ -319,6 +412,7 @@ pub async fn approve_and_publish_episode(
         &episode_id,
         title_override,
         description_override,
+        registry.as_ref(),
     )
     .await;
 
@@ -329,6 +423,7 @@ pub async fn approve_and_publish_episode(
             }
         }
         Err(e) if e.code == "episode_discarded" => {
+            cleanup_discarded_episode(&data_dir, &episode_id, registry.as_ref()).await;
             tracing::info!(
                 module = "system",
                 episode_id = %episode_id,
@@ -353,6 +448,7 @@ pub async fn approve_and_publish_episode(
     res
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn approve_inner(
     db: &Database,
     secrets: &dyn SecretStore,
@@ -361,7 +457,10 @@ async fn approve_inner(
     episode_id: &str,
     title_override: Option<String>,
     description_override: Option<String>,
+    registry: Option<&ProcessingRegistry>,
 ) -> Result<(), AppError> {
+    ensure_not_discarded(db, registry, episode_id).await?;
+
     let ep = db.episodes().get(episode_id)?.ok_or_else(|| {
         AppError::storage(
             "episode_not_found",
@@ -425,6 +524,7 @@ async fn approve_inner(
     );
 
     let overrides = ep.processing_overrides.clone().unwrap_or_default();
+    ensure_not_discarded(db, registry, episode_id).await?;
     finalize_publish(
         db,
         secrets,
@@ -442,7 +542,7 @@ async fn approve_inner(
         ep.is_short,
         ep.destination,
         overrides.privacy_override,
-        None,
+        registry,
     )
     .await
 }
@@ -482,6 +582,7 @@ async fn finalize_publish(
                 metadata,
                 duration_secs,
                 size_bytes,
+                registry,
             )
             .await
         }
@@ -508,7 +609,7 @@ async fn finalize_publish(
     }
 }
 
-fn sync_session_state(db: &Database, session_id: &str) {
+pub(crate) fn sync_session_state(db: &Database, session_id: &str) {
     let queued = db.episodes().list_queue().unwrap_or_default();
     let still_pending = queued
         .iter()

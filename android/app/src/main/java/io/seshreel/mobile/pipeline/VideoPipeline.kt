@@ -12,8 +12,10 @@ import io.seshreel.mobile.domain.UploadOptions
 import io.seshreel.mobile.domain.VideoFormatOverride
 import io.seshreel.mobile.media.VideoInspector
 import io.seshreel.mobile.youtube.YoutubeUploader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -33,6 +35,8 @@ class VideoPipeline(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pipelineMutex = Mutex()
     private val inFlightIds = ConcurrentHashMap.newKeySet<String>()
+    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val cancelledIds = ConcurrentHashMap.newKeySet<String>()
 
     private val importsDir = File(context.filesDir, "imports").apply { mkdirs() }
     private val workDir = File(context.filesDir, "work").apply { mkdirs() }
@@ -43,42 +47,49 @@ class VideoPipeline(
         vault = vault,
         gemini = gemini,
         workDir = workDir,
-        onFail = ::failEpisode
+        onFail = ::failEpisode,
+        isCancelled = { id -> id in cancelledIds }
     )
     private val publisher = EpisodePublisher(
         context = context,
         repos = repos,
         vault = vault,
         youtube = youtube,
-        onFail = ::failEpisode
+        onFail = ::failEpisode,
+        isCancelled = { id -> id in cancelledIds }
     )
 
     fun enqueueVideos(uris: List<Uri>, options: UploadOptions) {
         for (uri in uris) {
-            scope.launch {
+            val epId = UUID.randomUUID().toString()
+            val job = scope.launch {
                 pipelineMutex.lock()
                 try {
-                    runCatching { importAndProcess(uri, options) }
-                        .onFailure { err ->
-                            repos.log(
-                                LogLevel.Error,
-                                "upload",
-                                "Falha ao importar vídeo: ${err.message}",
-                                "import_failed",
-                                "Tente escolher o vídeo novamente na galeria."
-                            )
-                        }
+                    if (epId in cancelledIds) return@launch
+                    importAndProcess(epId, uri, options)
+                } catch (_: CancellationException) {
+                    File(workDir, epId).deleteRecursively()
+                } catch (err: Throwable) {
+                    repos.log(
+                        LogLevel.Error,
+                        "upload",
+                        "Falha ao importar vídeo: ${err.message}",
+                        "import_failed",
+                        "Tente escolher o vídeo novamente na galeria."
+                    )
                 } finally {
+                    activeJobs.remove(epId)
+                    cancelledIds.remove(epId)
                     pipelineMutex.unlock()
                 }
             }
+            activeJobs[epId] = job
         }
     }
 
-    private suspend fun importAndProcess(uri: Uri, options: UploadOptions) {
+    private suspend fun importAndProcess(epId: String, uri: Uri, options: UploadOptions) {
         val cfg = repos.config.value
         val project = options.projectId?.let(repos::getProject) ?: repos.getOrCreateDefaultProject()
-        val epId = UUID.randomUUID().toString()
         val epNum = repos.incrementEpisodeNumber(project.id)
 
         val localSource = File(importsDir, "$epId.mp4")
@@ -137,22 +148,26 @@ class VideoPipeline(
 
     fun retryEpisode(episodeId: String, useAi: Boolean = true) {
         if (!inFlightIds.add(episodeId)) return
-        scope.launch {
+        cancelledIds.remove(episodeId)
+        val job = scope.launch {
             try {
                 pipelineMutex.lock()
                 try {
-                    runCatching {
-                        val outcome = processor.process(
-                            episodeId = episodeId,
-                            useAiOverride = useAi,
-                            skipThumbnail = false,
-                            customThumbFile = null,
-                            reviewOverride = null
-                        )
-                        if (outcome != null && !outcome.awaitingReview) {
-                            publisher.publish(outcome.episode)
-                        }
-                    }.onFailure { err ->
+                    if (episodeId in cancelledIds) return@launch
+                    val outcome = processor.process(
+                        episodeId = episodeId,
+                        useAiOverride = useAi,
+                        skipThumbnail = false,
+                        customThumbFile = null,
+                        reviewOverride = null
+                    )
+                    if (outcome != null && !outcome.awaitingReview) {
+                        publisher.publish(outcome.episode)
+                    }
+                } catch (_: CancellationException) {
+                    File(workDir, episodeId).deleteRecursively()
+                } catch (err: Throwable) {
+                    if (episodeId !in cancelledIds) {
                         repos.getEpisode(episodeId)?.let { ep ->
                             failEpisode(ep, err.message ?: "Erro ao reprocessar.", "Tente novamente.")
                         }
@@ -161,33 +176,65 @@ class VideoPipeline(
                     pipelineMutex.unlock()
                 }
             } finally {
+                activeJobs.remove(episodeId)
+                cancelledIds.remove(episodeId)
                 inFlightIds.remove(episodeId)
             }
         }
+        activeJobs[episodeId] = job
     }
 
     fun approveEpisode(episodeId: String, editedTitle: String, editedDescription: String) {
         if (!inFlightIds.add(episodeId)) return
-        scope.launch {
+        cancelledIds.remove(episodeId)
+        val job = scope.launch {
             try {
                 pipelineMutex.lock()
                 try {
+                    if (episodeId in cancelledIds) return@launch
                     val ep = repos.getEpisode(episodeId) ?: return@launch
                     val updated = ep.copy(
                         title = editedTitle.trim().ifEmpty { ep.title },
                         description = editedDescription.trim()
                     )
                     repos.upsertEpisode(updated)
-                    runCatching { publisher.publish(updated) }.onFailure { err ->
-                        failEpisode(updated, err.message ?: "Erro ao publicar.", "Tente novamente.")
+                    publisher.publish(updated)
+                } catch (_: CancellationException) {
+                    File(workDir, episodeId).deleteRecursively()
+                } catch (err: Throwable) {
+                    if (episodeId !in cancelledIds) {
+                        repos.getEpisode(episodeId)?.let { ep ->
+                            failEpisode(ep, err.message ?: "Erro ao publicar.", "Tente novamente.")
+                        }
                     }
                 } finally {
                     pipelineMutex.unlock()
                 }
             } finally {
+                activeJobs.remove(episodeId)
+                cancelledIds.remove(episodeId)
                 inFlightIds.remove(episodeId)
             }
         }
+        activeJobs[episodeId] = job
+    }
+
+    fun cancelEpisode(episodeId: String, deleteFiles: Boolean) {
+        cancelledIds.add(episodeId)
+        activeJobs.remove(episodeId)?.cancel()
+        val ep = repos.getEpisode(episodeId)
+        repos.deleteEpisode(episodeId)
+        File(workDir, episodeId).deleteRecursively()
+        if (deleteFiles) {
+            ep?.sourcePath?.let(::File)?.delete()
+            ep?.outputPath?.let(::File)?.delete()
+            File(importsDir, "$episodeId.mp4").delete()
+        }
+        repos.log(
+            LogLevel.Info,
+            "pipeline",
+            "Episódio cancelado na fila (arquivos removidos: $deleteFiles)."
+        )
     }
 
     fun calculateCacheBytes(): Long {

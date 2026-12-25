@@ -168,6 +168,45 @@ pub async fn approve_episode(
     }
 }
 
+#[derive(Deserialize)]
+pub struct SetRecordingEnabledPayload {
+    pub enabled: bool,
+}
+
+pub async fn set_recording_enabled(
+    State(state): State<WebState>,
+    Json(payload): Json<SetRecordingEnabledPayload>,
+) -> Response {
+    match state.coordinator.set_recording_enabled(payload.enabled).await {
+        Ok(enabled) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "recording_enabled": enabled })),
+        )
+            .into_response(),
+        Err(e) => app_error_response(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct CancelRecordingPayload {
+    #[serde(default)]
+    pub delete_file: bool,
+}
+
+pub async fn cancel_recording(
+    State(state): State<WebState>,
+    Json(payload): Json<CancelRecordingPayload>,
+) -> Response {
+    match state
+        .coordinator
+        .cancel_active_recording(payload.delete_file)
+        .await
+    {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "cancelled": true }))).into_response(),
+        Err(e) => app_error_response(e),
+    }
+}
+
 pub async fn stop_recording(State(state): State<WebState>) -> Response {
     match state.coordinator.stop_active_recording().await {
         Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "stopped": true }))).into_response(),

@@ -32,6 +32,8 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RecordingRulesConfig {
+    #[serde(default = "default_true")]
+    pub recording_enabled: bool,
     pub split_interval_mins: u32,
     pub short_tail_merge_mins: u32,
     pub min_session_discard_secs: u32,
@@ -65,6 +67,7 @@ pub struct RecordingRulesConfig {
 impl Default for RecordingRulesConfig {
     fn default() -> Self {
         Self {
+            recording_enabled: true,
             split_interval_mins: 60,
             short_tail_merge_mins: 15,
             min_session_discard_secs: 120,

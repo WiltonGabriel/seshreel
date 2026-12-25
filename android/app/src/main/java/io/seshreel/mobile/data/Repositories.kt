@@ -65,6 +65,7 @@ class AppRepositories(db: LocalDb, vault: SecretVault) {
     fun refreshEpisodes() = episodesRepo.refreshEpisodes()
     fun getEpisode(id: String): Episode? = episodesRepo.getEpisode(id)
     fun upsertEpisode(ep: Episode) = episodesRepo.upsertEpisode(ep)
+    fun deleteEpisode(id: String) = episodesRepo.deleteEpisode(id)
     fun recoverStaleEpisodes() = episodesRepo.recoverStaleEpisodes()
 
     // Quota

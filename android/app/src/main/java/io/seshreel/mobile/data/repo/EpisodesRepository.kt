@@ -21,6 +21,11 @@ class EpisodesRepository(private val db: LocalDb) {
 
     fun getEpisode(id: String): Episode? = loadEpisodesFromDb().firstOrNull { it.id == id }
 
+    fun deleteEpisode(id: String) {
+        db.writableDatabase.delete("episodes", "id = ?", arrayOf(id))
+        refreshEpisodes()
+    }
+
     fun upsertEpisode(ep: Episode) {
         val values = ContentValues().apply {
             put("id", ep.id)

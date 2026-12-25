@@ -46,7 +46,19 @@ export const EN: TranslationDict = {
     paused: 'Paused',
     failed: 'Failed',
     done: 'Done',
-    youtubePrivate: 'YouTube Private'
+    youtubePrivate: 'YouTube Private',
+    recordingOn: 'On',
+    recordingOff: 'Off',
+    recordingOffHint: 'Recording is off — even if launched automatically or from Steam, it will not record.',
+    toggleRecordingLabel: 'Toggle automatic recording',
+    cancelTitle: 'Are you sure you want to cancel?',
+    cancelAction: 'Cancel',
+    cancelKeepFileHint: 'The item will be removed from the queue, keeping the video file on disk.',
+    cancelDeleteCheckbox: 'Delete video file too',
+    cancelDeleteHint: 'Permanently deletes the video file from disk when cancelling.',
+    cancelConfirmOnly: 'Confirm cancel',
+    cancelConfirmDelete: 'Cancel and delete file',
+    cancelBack: 'Back'
   },
   games: {
     title: 'Apps',

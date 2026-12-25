@@ -100,6 +100,7 @@ export interface RecoverableRecording {
 
 export interface LiveRecordingStatus {
   active: boolean;
+  recording_enabled?: boolean;
   session_id: string | null;
   game_id: number | null;
   game_name: string | null;
@@ -293,6 +294,7 @@ export interface AppConfig {
     microphone_device: string | null;
   };
   rules: {
+    recording_enabled?: boolean;
     split_interval_mins: number;
     short_tail_merge_mins: number;
     min_session_discard_secs: number;

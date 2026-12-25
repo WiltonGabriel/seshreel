@@ -493,7 +493,8 @@ private fun SeshReelMobileApp(
                     },
                     onClearShared = { sharedUris.clear() },
                     onApprove = pipeline::approveEpisode,
-                    onRetry = pipeline::retryEpisode
+                    onRetry = pipeline::retryEpisode,
+                    onCancel = pipeline::cancelEpisode
                 )
                 MobileTab.Projetos -> ProjectsScreen(
                     projects = projects,

@@ -88,6 +88,7 @@ mod tests {
         assert!(cfg.obs.respect_manual_recording);
         assert!(cfg.ui.launch_at_login);
         assert!(!cfg.ui.auto_exit_after_session);
+        assert!(cfg.rules.recording_enabled);
         assert_eq!(cfg.rules.disk_guard_min_gb, 10);
         assert_eq!(cfg.rules.split_interval_mins, 60);
         assert_eq!(cfg.rules.start_delay_secs, 10);
@@ -102,5 +103,18 @@ mod tests {
         let json = serde_json::to_string(&cfg).expect("serialize");
         let parsed: AppConfig = serde_json::from_str(&json).expect("deserialize");
         assert!(parsed.ui.auto_exit_after_session);
+    }
+
+    #[test]
+    fn recording_enabled_round_trips_and_defaults_true() {
+        let mut cfg = AppConfig::default();
+        assert!(cfg.rules.recording_enabled);
+        cfg.rules.recording_enabled = false;
+        let json = serde_json::to_string(&cfg).expect("serialize");
+        let parsed: AppConfig = serde_json::from_str(&json).expect("deserialize");
+        assert!(!parsed.rules.recording_enabled);
+
+        let missing: AppConfig = serde_json::from_str(r#"{"rules":{}}"#).expect("deserialize");
+        assert!(missing.rules.recording_enabled);
     }
 }

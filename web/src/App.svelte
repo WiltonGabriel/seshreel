@@ -55,6 +55,7 @@
   let appStorage = $state<AppStorageStatus | null>(null);
   let recording = $state<LiveRecordingStatus>({
     active: false,
+    recording_enabled: true,
     session_id: null,
     game_id: null,
     game_name: null,
@@ -198,6 +199,25 @@
     });
   }
 
+  async function cancelRecording(deleteFile: boolean) {
+    await runAction(async () => {
+      await api.cancelRecording(deleteFile);
+      await refreshAll();
+    });
+  }
+
+  async function toggleRecordingEnabled(enabled: boolean) {
+    await runAction(async () => {
+      await api.setRecordingEnabled(enabled);
+      recording = { ...recording, recording_enabled: enabled };
+      config = { ...config, rules: { ...config.rules, recording_enabled: enabled } };
+      if (activeTab !== 'ajustes') {
+        configRevision += 1;
+      }
+      await refreshAll();
+    });
+  }
+
   async function skipWizard() {
     const next = cloneConfig(config);
     next.ui.wizard_completed = true;
@@ -242,6 +262,16 @@
           disk = h.disk;
           appStorage = h.app_storage ?? null;
           recording = q.recording;
+          if (
+            activeTab !== 'ajustes' &&
+            typeof q.recording.recording_enabled === 'boolean' &&
+            config.rules.recording_enabled !== q.recording.recording_enabled
+          ) {
+            config = {
+              ...config,
+              rules: { ...config.rules, recording_enabled: q.recording.recording_enabled }
+            };
+          }
           queueItems = q.items;
           progressMap = q.progress ?? {};
           smartPause = q.smart_pause ?? null;
@@ -309,6 +339,8 @@
           {smartPause}
           {t}
           onStop={stopRecording}
+          onCancelRecording={cancelRecording}
+          onToggleRecordingEnabled={toggleRecordingEnabled}
           onRetry={(id) =>
             runAction(async () => {
               await api.retryEpisode(id);

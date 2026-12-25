@@ -5,6 +5,7 @@ mod pre_edit;
 pub(crate) mod progress;
 mod recording;
 mod recovery;
+mod split;
 mod storage_loop;
 mod test_recording;
 mod youtube_auth;
@@ -15,8 +16,8 @@ use lifecycle::InFlightGuard;
 use progress::{PreEditCommand, ProcessingRegistry};
 use seshreel_core::{
     AppError, AppMode, AppStorageStatus, DiskStatus, EditingPreset, EpisodeLiveProgress,
-    ImportVideoOptions, LiveRecordingStatus, NotificationConfig, RecoverableRecording, SecretStore,
-    TestRecordingResult, TriggerMode, YoutubeAuthStatus,
+    EpisodeState, ImportVideoOptions, LiveRecordingStatus, NotificationConfig,
+    RecoverableRecording, SecretStore, TestRecordingResult, TriggerMode, YoutubeAuthStatus,
 };
 use seshreel_db::Database;
 use seshreel_obs::{ObsProcessManager, ObsWsClient};
@@ -66,6 +67,7 @@ pub struct SessionCoordinator {
     pub(crate) storage_cache: Arc<Mutex<Option<CachedStorage>>>,
     pub(crate) shutdown_tx: watch::Sender<bool>,
     pub(crate) session_ended_flag: Arc<AtomicBool>,
+    pub(crate) is_splitting: Arc<AtomicBool>,
     pub(crate) in_flight_tasks: Arc<AtomicUsize>,
     pub(crate) self_weak: OnceLock<Weak<Self>>,
     pub(crate) progress_registry: ProcessingRegistry,
@@ -87,6 +89,7 @@ impl SessionCoordinator {
             storage_cache: Arc::new(Mutex::new(None)),
             shutdown_tx,
             session_ended_flag: Arc::new(AtomicBool::new(false)),
+            is_splitting: Arc::new(AtomicBool::new(false)),
             in_flight_tasks: Arc::new(AtomicUsize::new(0)),
             self_weak: OnceLock::new(),
             progress_registry: ProcessingRegistry::new(),
@@ -113,6 +116,14 @@ impl SessionCoordinator {
         }
         match event {
             WatcherEvent::GameStarted { game_id, game_name } => {
+                if !cfg.rules.recording_enabled {
+                    tracing::info!(
+                        module = "obs",
+                        "Gravação desligada — ignorando detecção automática de '{}'.",
+                        game_name
+                    );
+                    return;
+                }
                 if let Err(e) = self
                     .schedule_or_start_session(game_id, &game_name, TriggerMode::Watcher)
                     .await
@@ -152,8 +163,30 @@ impl CoordinatorHandle for SessionCoordinator {
         self.build_live_status().await
     }
 
+    async fn set_recording_enabled(&self, enabled: bool) -> Result<bool, AppError> {
+        let mut cfg = self.db.settings().load_config()?;
+        cfg.rules.recording_enabled = enabled;
+        self.db.settings().save_config(&cfg)?;
+        if !enabled
+            && let Some(mut pending) = self.pending_start.lock().await.take()
+            && let Some(tx) = pending.cancel_tx.take()
+        {
+            let _ = tx.send(());
+        }
+        tracing::info!(
+            module = "system",
+            "Gravação {}.",
+            if enabled { "ligada" } else { "desligada" }
+        );
+        Ok(enabled)
+    }
+
     async fn stop_active_recording(&self) -> Result<(), AppError> {
         self.stop_session_for_game(None, None).await
+    }
+
+    async fn cancel_active_recording(&self, delete_file: bool) -> Result<(), AppError> {
+        self.cancel_recording_session(delete_file).await
     }
 
     async fn start_manual_recording(&self, game_id: i64) -> Result<String, AppError> {
@@ -222,15 +255,31 @@ impl CoordinatorHandle for SessionCoordinator {
         title: Option<String>,
         description: Option<String>,
     ) -> Result<(), AppError> {
-        crate::processor::approve_and_publish_episode(
-            self.db.clone(),
-            self.secrets.clone(),
-            self.data_dir.clone(),
-            episode_id.to_string(),
-            title,
-            description,
-        )
-        .await
+        let _ = self
+            .db
+            .episodes()
+            .update_state(episode_id, EpisodeState::Processing, Some("publishing"));
+        let db_c = self.db.clone();
+        let secrets_c = self.secrets.clone();
+        let data_c = self.data_dir.clone();
+        let registry_c = self.progress_registry.clone();
+        let ep_id = episode_id.to_string();
+        let guard = InFlightGuard::acquire(&self.in_flight_tasks);
+        tokio::spawn(async move {
+            let _guard = guard;
+            let _ = crate::processor::approve_and_publish_episode(
+                db_c,
+                secrets_c,
+                data_c,
+                ep_id.clone(),
+                title,
+                description,
+                Some(registry_c.clone()),
+            )
+            .await;
+            registry_c.remove(&ep_id).await;
+        });
+        Ok(())
     }
 
     async fn smart_pause_status(&self) -> serde_json::Value {
@@ -268,6 +317,15 @@ impl CoordinatorHandle for SessionCoordinator {
         game_name: &str,
         executable: Option<&str>,
     ) -> Result<String, AppError> {
+        let cfg = self.db.settings().load_config().unwrap_or_default();
+        if cfg.mode == AppMode::Creator || !cfg.rules.recording_enabled {
+            tracing::info!(
+                module = "obs",
+                "Gravação desligada — ignorando início de '{}' via Steam/CLI.",
+                game_name
+            );
+            return Ok("recording_disabled".to_string());
+        }
         let game = self.db.games().ensure_by_name(game_name, executable)?;
         self.schedule_or_start_session(game.id, &game.name, TriggerMode::CliWrapper)
             .await
@@ -372,22 +430,44 @@ impl CoordinatorHandle for SessionCoordinator {
         episode_id: &str,
         delete_file: bool,
     ) -> Result<(), AppError> {
-        if self
-            .progress_registry
-            .send_pre_edit(episode_id, PreEditCommand::Discard { delete_file })
-            .await
-            .is_ok()
-        {
-            return Ok(());
-        }
-        // Fallback when episode is failed/paused without an active pre-edit loop.
-        if let Some(ep) = self.db.episodes().get(episode_id)? {
-            if delete_file {
-                let _ = std::fs::remove_file(&ep.source_file_path);
+        let ep = self.db.episodes().get(episode_id)?;
+        let mut paths_to_delete: Vec<PathBuf> = Vec::new();
+        if delete_file && let Some(ref e) = ep {
+            paths_to_delete.push(PathBuf::from(&e.source_file_path));
+            if let Some(ref final_path) = e.final_file_path
+                && final_path != &e.source_file_path
+            {
+                paths_to_delete.push(PathBuf::from(final_path));
             }
-            let _ = self.db.episodes().delete(episode_id);
         }
-        self.progress_registry.remove(episode_id).await;
+
+        let had_job = self
+            .progress_registry
+            .mark_discarded(episode_id, delete_file, paths_to_delete.clone())
+            .await;
+
+        let _ = self.db.episodes().delete(episode_id);
+        if let Some(ref e) = ep {
+            crate::processor::sync_session_state(&self.db, &e.session_id);
+        }
+
+        let _ = std::fs::remove_dir_all(self.data_dir.join("tmp").join(episode_id));
+        if delete_file {
+            for p in &paths_to_delete {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+
+        if !had_job {
+            self.progress_registry.remove(episode_id).await;
+        }
+        self.invalidate_storage_cache().await;
+
+        tracing::info!(
+            module = "system",
+            episode_id = %episode_id,
+            "Episódio cancelado na fila (arquivo removido: {delete_file})."
+        );
         Ok(())
     }
 
@@ -426,3 +506,6 @@ impl CoordinatorHandle for SessionCoordinator {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

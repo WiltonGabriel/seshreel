@@ -31,9 +31,15 @@ pub struct YoutubeAuthStatus {
     pub redirect_uri: Option<String>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveRecordingStatus {
     pub active: bool,
+    #[serde(default = "default_true")]
+    pub recording_enabled: bool,
     pub session_id: Option<String>,
     pub game_id: Option<i64>,
     pub game_name: Option<String>,
@@ -55,6 +61,7 @@ impl Default for LiveRecordingStatus {
     fn default() -> Self {
         Self {
             active: false,
+            recording_enabled: true,
             session_id: None,
             game_id: None,
             game_name: None,

@@ -20,13 +20,14 @@ impl SessionCoordinator {
         if let Some(a) = guard.as_ref() {
             let elapsed = (Utc::now() - a.started_at).num_seconds().max(0) as u64;
             let split_secs = (cfg.rules.split_interval_mins as u64) * 60;
-            let next_split = if split_secs > 0 && a.split_supported {
+            let next_split = if split_secs > 0 {
                 Some(split_secs - (elapsed % split_secs))
             } else {
                 None
             };
             return LiveRecordingStatus {
                 active: true,
+                recording_enabled: cfg.rules.recording_enabled,
                 session_id: Some(a.session_id.clone()),
                 game_id: Some(a.game_id),
                 game_name: Some(a.game_name.clone()),
@@ -47,6 +48,7 @@ impl SessionCoordinator {
         if let Some(p) = pending.as_ref() {
             let remaining = (p.starts_at - Utc::now()).num_seconds().max(0) as u64;
             return LiveRecordingStatus {
+                recording_enabled: cfg.rules.recording_enabled,
                 obs_connected,
                 pending_start_in_secs: Some(remaining),
                 pending_game_name: Some(p.game_name.clone()),
@@ -54,6 +56,7 @@ impl SessionCoordinator {
             };
         }
         LiveRecordingStatus {
+            recording_enabled: cfg.rules.recording_enabled,
             obs_connected,
             ..LiveRecordingStatus::default()
         }
@@ -75,6 +78,14 @@ impl SessionCoordinator {
         }
 
         let cfg = self.db.settings().load_config().unwrap_or_default();
+        if !cfg.rules.recording_enabled {
+            tracing::info!(
+                module = "obs",
+                "Gravação desligada na aba Fila — ignorando início automático de '{}'.",
+                game_name
+            );
+            return Ok("recording_disabled".to_string());
+        }
         let game_override = self
             .db
             .games()
@@ -192,6 +203,21 @@ impl SessionCoordinator {
         }
 
         let cfg = self.db.settings().load_config().unwrap_or_default();
+        if !cfg.rules.recording_enabled {
+            if trigger_mode == TriggerMode::Manual {
+                return Err(AppError::obs(
+                    "recording_disabled",
+                    "A gravação está desligada na aba Fila",
+                    "Ligue o interruptor de gravação na aba Fila para gravar.",
+                ));
+            }
+            tracing::info!(
+                module = "obs",
+                "Gravação desligada na aba Fila — ignorando início de '{}'.",
+                game_name
+            );
+            return Ok("recording_disabled".to_string());
+        }
         let disk = self.compute_disk_status().await;
         if disk.is_low {
             return Err(AppError::storage(
@@ -550,47 +576,9 @@ impl SessionCoordinator {
             }
         }
 
-        if cfg.rules.split_interval_mins > 0 && info.split_supported {
+        if cfg.rules.split_interval_mins > 0 {
             let interval_secs = (cfg.rules.split_interval_mins as u64) * 60;
-            let active_ref = self.active.clone();
-            let obs_ref = self.obs_client.clone();
-            let sid = session.id.clone();
-            let gname = game_name.to_string();
-            tokio::spawn(async move {
-                loop {
-                    tokio::time::sleep(Duration::from_secs(interval_secs)).await;
-                    let still_active = active_ref
-                        .lock()
-                        .await
-                        .as_ref()
-                        .is_some_and(|a| a.session_id == sid);
-                    if !still_active {
-                        break;
-                    }
-                    let res = {
-                        let guard = obs_ref.lock().await;
-                        if let Some(c) = guard.as_ref() {
-                            c.split_record_file().await
-                        } else {
-                            break;
-                        }
-                    };
-                    match res {
-                        Ok(()) => tracing::info!(
-                            module = "obs",
-                            session_id = %sid,
-                            "Corte automático executado (SplitRecordFile): {}",
-                            gname
-                        ),
-                        Err(e) => tracing::warn!(
-                            module = "obs",
-                            session_id = %sid,
-                            "Corte automático falhou: {}",
-                            e.root_cause
-                        ),
-                    }
-                }
-            });
+            self.spawn_split_loop(session.id.clone(), game_name.to_string(), interval_secs);
         }
 
         tracing::info!(

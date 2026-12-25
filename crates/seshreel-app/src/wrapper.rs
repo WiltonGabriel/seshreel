@@ -32,18 +32,50 @@ pub async fn run_game_wrapper(port: u16, game_name: &str, command: &[String]) ->
         .build()
         .unwrap_or_default();
 
-    ensure_daemon_running(&client, &base_url, port).await;
+    let health_client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(800))
+        .build()
+        .unwrap_or_else(|_| client.clone());
+    let daemon_running = health_client
+        .get(format!("{base_url}/api/health"))
+        .send()
+        .await
+        .is_ok();
+
+    if !daemon_running && !is_recording_enabled_in_db() {
+        eprintln!("[seshreel] gravação desligada — iniciando jogo normalmente sem gravar.");
+        return launch_game_direct(command);
+    }
+
+    if !daemon_running {
+        ensure_daemon_running(&client, &base_url, port).await;
+    }
 
     let exe_hint = extract_exe_hint(command);
 
-    let _ = client
+    let session_started = match client
         .post(format!("{base_url}/api/hooks/session/start"))
         .json(&serde_json::json!({
             "game_name": game_name,
             "executable": exe_hint,
         }))
         .send()
-        .await;
+        .await
+    {
+        Ok(res) => match res.json::<serde_json::Value>().await {
+            Ok(val) => val
+                .get("started")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+            Err(_) => true,
+        },
+        Err(_) => true,
+    };
+
+    if !session_started {
+        eprintln!("[seshreel] gravação desligada no app — iniciando jogo normalmente sem gravar.");
+        return launch_game_direct(command);
+    }
 
     // Always launch the user's game/application directly inheriting stdio.
     // On Linux, transparently wrap with `obs-gamecapture` if installed on PATH and not already wrapped,
@@ -83,6 +115,38 @@ pub async fn run_game_wrapper(port: u16, game_name: &str, command: &[String]) ->
         .await;
 
     exit_code
+}
+
+fn launch_game_direct(command: &[String]) -> i32 {
+    let status = Command::new(&command[0])
+        .args(&command[1..])
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status();
+    match status {
+        Ok(s) => s.code().unwrap_or(0),
+        Err(e) => {
+            eprintln!("[seshreel] falha ao iniciar '{}': {e}", command[0]);
+            1
+        }
+    }
+}
+
+fn is_recording_enabled_in_db() -> bool {
+    let Ok(paths) = seshreel_core::AppPaths::resolve() else {
+        return true;
+    };
+    if !paths.db_path.is_file() {
+        return true;
+    }
+    let Ok(db) = seshreel_db::Database::open(&paths.db_path) else {
+        return true;
+    };
+    let Ok(cfg) = db.settings().load_config() else {
+        return true;
+    };
+    cfg.mode != seshreel_core::AppMode::Creator && cfg.rules.recording_enabled
 }
 
 pub async fn print_status(port: u16) -> i32 {

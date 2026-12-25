@@ -11,6 +11,7 @@ import io.seshreel.mobile.media.VideoEditor
 import io.seshreel.mobile.youtube.YoutubeOAuth
 import io.seshreel.mobile.youtube.YoutubeOAuthTokens
 import io.seshreel.mobile.youtube.YoutubeUploader
+import kotlinx.coroutines.CancellationException
 import java.io.File
 
 internal class EpisodePublisher(
@@ -18,9 +19,17 @@ internal class EpisodePublisher(
     private val repos: AppRepositories,
     private val vault: SecretVault,
     private val youtube: YoutubeUploader,
-    private val onFail: (Episode, String, String) -> Unit
+    private val onFail: (Episode, String, String) -> Unit,
+    private val isCancelled: (String) -> Boolean = { false }
 ) {
+    private fun checkCancelled(episodeId: String) {
+        if (isCancelled(episodeId)) {
+            throw CancellationException("Episódio cancelado pelo usuário")
+        }
+    }
+
     suspend fun publish(epInput: Episode) {
+        checkCancelled(epInput.id)
         val cfg = repos.config.value
         val project = repos.getProject(epInput.projectId) ?: repos.getOrCreateDefaultProject()
         var ep = epInput
@@ -28,6 +37,7 @@ internal class EpisodePublisher(
 
         // Edit-only: save cleanly into phone Gallery (Movies/SeshReel)
         if (ep.uploadMode == UploadProcessingMode.EditOnly) {
+            checkCancelled(ep.id)
             ep = ep.copy(state = EpisodeState.Uploading, stepLabel = "Salvando na galeria")
             repos.upsertEpisode(ep)
             val displayName = ep.title ?: "${ep.projectName}_${String.format("%02d", ep.episodeNumber)}"
@@ -92,6 +102,7 @@ internal class EpisodePublisher(
             return
         }
 
+        checkCancelled(ep.id)
         ep = ep.copy(
             state = EpisodeState.Uploading,
             stepLabel = "Enviando para o YouTube",
@@ -110,6 +121,7 @@ internal class EpisodePublisher(
             isShort = ep.isShort,
             shortAutoHashtag = cfg.shortAutoHashtag
         ) { uploaded ->
+            checkCancelled(ep.id)
             ep = ep.copy(bytesUploaded = uploaded)
             repos.upsertEpisode(ep)
         }
@@ -124,9 +136,11 @@ internal class EpisodePublisher(
         }
 
         val videoId = uploadResult.getOrThrow()
+        checkCancelled(ep.id)
         repos.recordQuota(ep.id, "videos.insert", 1600)
 
         // Upload thumbnail if available
+        checkCancelled(ep.id)
         val thumbFile = ep.thumbnailPath?.let(::File)?.takeIf { it.exists() }
         if (thumbFile != null) {
             youtube.setThumbnail(tokens.accessToken, videoId, thumbFile)
@@ -138,6 +152,7 @@ internal class EpisodePublisher(
 
         // Add to project playlist if enabled
         if (cfg.youtubeAutoPlaylist && project.autoPlaylist) {
+            checkCancelled(ep.id)
             val playlistId = project.youtubePlaylistId ?: youtube.ensurePlaylist(
                 tokens.accessToken,
                 project.name,
@@ -152,6 +167,7 @@ internal class EpisodePublisher(
             }
         }
 
+        checkCancelled(ep.id)
         ep = ep.copy(
             state = EpisodeState.Done,
             stepLabel = "Publicado (${ep.privacy.labelPt.substringBefore(" ")})",

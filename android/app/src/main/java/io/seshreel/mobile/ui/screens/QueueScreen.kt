@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
@@ -51,6 +53,7 @@ import io.seshreel.mobile.domain.Episode
 import io.seshreel.mobile.domain.EpisodeState
 import io.seshreel.mobile.domain.Project
 import io.seshreel.mobile.domain.UploadOptions
+import io.seshreel.mobile.ui.components.CancelEpisodeDialog
 import io.seshreel.mobile.ui.components.UploadHubCard
 import io.seshreel.mobile.ui.theme.SrColors
 import java.io.File
@@ -68,11 +71,13 @@ fun QueueScreen(
     onProcessShared: () -> Unit,
     onClearShared: () -> Unit,
     onApprove: (String, String, String) -> Unit,
-    onRetry: (String, Boolean) -> Unit
+    onRetry: (String, Boolean) -> Unit,
+    onCancel: (String, Boolean) -> Unit
 ) {
     val activeItems = remember(episodes) {
         episodes.filter { it.state != EpisodeState.Done }
     }
+    var cancelTarget by remember { mutableStateOf<Episode?>(null) }
     val scheme = MaterialTheme.colorScheme
 
     LazyColumn(
@@ -144,12 +149,24 @@ fun QueueScreen(
                 QueueEpisodeCard(
                     episode = ep,
                     onApprove = onApprove,
-                    onRetry = onRetry
+                    onRetry = onRetry,
+                    onRequestCancel = { cancelTarget = ep }
                 )
             }
         }
 
         item { Spacer(Modifier.height(12.dp)) }
+    }
+
+    cancelTarget?.let { target ->
+        CancelEpisodeDialog(
+            episode = target,
+            onDismiss = { cancelTarget = null },
+            onConfirm = { deleteFiles ->
+                onCancel(target.id, deleteFiles)
+                cancelTarget = null
+            }
+        )
     }
 }
 
@@ -157,7 +174,8 @@ fun QueueScreen(
 private fun QueueEpisodeCard(
     episode: Episode,
     onApprove: (String, String, String) -> Unit,
-    onRetry: (String, Boolean) -> Unit
+    onRetry: (String, Boolean) -> Unit,
+    onRequestCancel: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     var titleDraft by remember(episode.id, episode.title) { mutableStateOf(episode.title.orEmpty()) }
@@ -204,18 +222,45 @@ private fun QueueEpisodeCard(
                         color = scheme.onSurfaceVariant
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(badgeBg)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        episode.state.labelPt,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = badgeColor
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(badgeBg)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            episode.state.labelPt,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = badgeColor
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(SrColors.ErrorSoft)
+                            .clickable(onClick = onRequestCancel)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Cancelar",
+                            tint = SrColors.Error,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            "Cancelar",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SrColors.Error
+                        )
+                    }
                 }
             }
 

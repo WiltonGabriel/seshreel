@@ -4,6 +4,18 @@ Todas as mudanças relevantes do **SeshReel** são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto adota [Semantic Versioning](https://semver.org/lang/pt-BR/) (`MAJOR.MINOR.PATCH`, com pré-releases `-alpha.N`, `-beta.N`, `-rc.N`).
 
+## [0.1.0-beta.7] - 2026-12-25
+
+### Desktop (Linux e Windows)
+- **Interruptor Ligado/Desligado na Fila (`recording_enabled`):** novo controle persistente no topo da aba **Fila** (`RecordingToggleBar.svelte`). Quando **Desligado**, bloqueia detecção automática de processos, disparo manual e inicialização via **Steam Launch Options** (`seshreel run`), abrindo o jogo normalmente sem iniciar o SeshReel, sem `obs-gamecapture` e sem `PULSE_SINK`.
+- **Cancelar + "Excluir arquivo de vídeo também" em todas as etapas:** novo modal unificado (`CancelConfirmModal.svelte`) com confirmação **"Você tem certeza que quer cancelar?"** e checkbox opcional para apagar o arquivo de vídeo em contagem pré-gravação, gravação ativa (`ActiveRecordingCard.svelte`), espera pré-edição, pausa inteligente, edição FFmpeg (`SIGCONT` em processos pausados + cancelamento durante `silencedetect`/`freezedetect`), IA, capa, revisão, upload do YouTube e itens com falha.
+- **Corte automático resiliente (`split.rs`):** quando o OBS rejeita `SplitRecordFile` nativo (`RequestProcessingFailed`), faz rotação **Parar + Iniciar** preservando `saved_global_mutes` e `seshreel_game_sink`, com `transition_lock`, guarda no watchdog (`is_splitting`) e `concat` reforçado (`-fflags +genpts`, `-avoid_negative_ts make_zero`, `-movflags +faststart`, verificação de saída não-vazia e limpeza de arquivo parcial em falha).
+- **Recuperação no boot e fila pré-edição:** corrigida race condition em `recovery.rs` (limpeza de episódios antigos antes da recuperação de sessões interrompidas + enfileiramento com `progress_registry` via `enqueue_recorded_episodes`). Segmentos extras em `pre_edit.rs` agora ficam com substate `"queued"` (**Na fila**) até o início da sua vez.
+- **Organização SRP:** testes do coordinator extraídos para `coordinator/tests.rs` e componentes da Fila divididos em `RecordingToggleBar.svelte`, `ActiveRecordingCard.svelte` e `CancelConfirmModal.svelte`.
+
+### Android (`io.seshreel.mobile`)
+- **Cancelar + opção de excluir arquivos em qualquer etapa:** novo diálogo `CancelEpisodeDialog.kt` com título **"Você tem certeza que quer cancelar?"** e checkbox **"Excluir arquivo de vídeo do app também"** em todos os cards da fila, com suporte real a cancelamento cooperativo em `VideoPipeline`, `EpisodeProcessor` e `EpisodePublisher`, além de `EpisodesRepository.deleteEpisode`.
+
 ## [0.1.0-beta.6] - 2026-12-22
 
 ### Correções e Desempenho

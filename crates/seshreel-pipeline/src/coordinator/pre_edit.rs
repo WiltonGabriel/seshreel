@@ -39,20 +39,24 @@ impl SessionCoordinator {
             };
 
             let mut receivers = Vec::new();
-            for ep_id in &episode_ids {
+            for (idx, ep_id) in episode_ids.iter().enumerate() {
+                let is_first = idx == 0;
+                let substate = if is_first { initial_substate } else { "queued" };
                 let _ = db
                     .episodes()
-                    .update_state(ep_id, EpisodeState::Processing, Some(initial_substate));
+                    .update_state(ep_id, EpisodeState::Processing, Some(substate));
                 let rx = registry.register_pre_edit(ep_id).await;
                 registry
                     .update_progress(ep_id, |p| {
-                        p.stage = initial_substate.to_string();
-                        p.awaiting_confirmation = mode == PostRecordEditMode::WaitConfirmation;
-                        p.wait_remaining_secs = if mode == PostRecordEditMode::AutoDelay {
-                            Some(delay_secs)
-                        } else {
-                            None
-                        };
+                        p.stage = substate.to_string();
+                        p.awaiting_confirmation =
+                            is_first && mode == PostRecordEditMode::WaitConfirmation;
+                        p.wait_remaining_secs =
+                            if is_first && mode == PostRecordEditMode::AutoDelay {
+                                Some(delay_secs)
+                            } else {
+                                None
+                            };
                     })
                     .await;
                 receivers.push((ep_id.clone(), rx));
@@ -80,13 +84,53 @@ impl SessionCoordinator {
                 let _ = tx.send(());
             }
 
-            for (ep_id, mut rx) in receivers {
+            for (idx, (ep_id, mut rx)) in receivers.into_iter().enumerate() {
                 let mut remaining = if mode == PostRecordEditMode::AutoDelay {
                     Some(delay_secs)
                 } else {
                     None
                 };
                 let mut discarded = false;
+
+                // Drain any early Discard received while an earlier segment was processing.
+                while let Ok(cmd) = rx.try_recv() {
+                    match cmd {
+                        PreEditCommand::Discard { delete_file } => {
+                            discard_episode_row(&db, &data_dir, &ep_id, delete_file);
+                            discarded = true;
+                        }
+                        PreEditCommand::StartNow {
+                            editing_preset,
+                            user_context,
+                        } => {
+                            apply_pre_edit_overrides(&db, &ep_id, editing_preset, user_context);
+                            remaining = Some(0);
+                        }
+                        PreEditCommand::Snooze(extra) => {
+                            remaining = Some(remaining.unwrap_or(0) + extra);
+                        }
+                    }
+                }
+                if discarded {
+                    registry.remove(&ep_id).await;
+                    continue;
+                }
+
+                if idx >= 1 {
+                    let _ = db.episodes().update_state(
+                        &ep_id,
+                        EpisodeState::Processing,
+                        Some(initial_substate),
+                    );
+                    let rem = remaining;
+                    registry
+                        .update_progress(&ep_id, |p| {
+                            p.stage = initial_substate.to_string();
+                            p.awaiting_confirmation = mode == PostRecordEditMode::WaitConfirmation;
+                            p.wait_remaining_secs = rem;
+                        })
+                        .await;
+                }
 
                 loop {
                     // Check for immediate user command first.
@@ -116,7 +160,7 @@ impl SessionCoordinator {
                                     .await;
                             }
                             PreEditCommand::Discard { delete_file } => {
-                                discard_episode_row(&db, &ep_id, delete_file);
+                                discard_episode_row(&db, &data_dir, &ep_id, delete_file);
                                 discarded = true;
                             }
                         }
@@ -186,7 +230,7 @@ impl SessionCoordinator {
                                         );
                                     }
                                     PreEditCommand::Discard { delete_file } => {
-                                        discard_episode_row(&db, &ep_id, delete_file);
+                                        discard_episode_row(&db, &data_dir, &ep_id, delete_file);
                                         discarded = true;
                                         registry.remove(&ep_id).await;
                                         break;
@@ -238,7 +282,12 @@ fn apply_pre_edit_overrides(
     }
 }
 
-fn discard_episode_row(db: &seshreel_db::Database, ep_id: &str, delete_file: bool) {
+fn discard_episode_row(
+    db: &seshreel_db::Database,
+    data_dir: &std::path::Path,
+    ep_id: &str,
+    delete_file: bool,
+) {
     if let Ok(Some(ep)) = db.episodes().get(ep_id) {
         if delete_file {
             let _ = std::fs::remove_file(&ep.source_file_path);
@@ -250,4 +299,5 @@ fn discard_episode_row(db: &seshreel_db::Database, ep_id: &str, delete_file: boo
             "Episódio descartado durante a espera pré-edição (arquivo removido: {delete_file})."
         );
     }
+    let _ = std::fs::remove_dir_all(data_dir.join("tmp").join(ep_id));
 }

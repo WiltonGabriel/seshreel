@@ -26,6 +26,11 @@ pub async fn session_start(
         .start_cli_session(&payload.game_name, payload.executable.as_deref())
         .await
     {
+        Ok(session_id) if session_id == "recording_disabled" => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "started": false, "reason": "recording_disabled" })),
+        )
+            .into_response(),
         Ok(session_id) => (
             StatusCode::OK,
             Json(serde_json::json!({ "started": true, "session_id": session_id })),

@@ -7,7 +7,8 @@
 - [x] Detector passivo de processos (Linux/Windows + Proton/Wine) e wrapper CLI não-bloqueante (`seshreel run`)
 - [x] Integração OBS WebSocket v5 com cena dedicada só do jogo (`obs-vkcapture` / `Game Capture`), autoajuste de escala (`OBS_BOUNDS_SCALE_INNER`) e encerramento gracioso (`SIGTERM` / `WM_CLOSE`)
 - [x] Isolamento de áudio só do jogo (PipeWire no Linux / WASAPI por processo no Windows) + microfone opcional espelhando `Mic/Aux` do OBS
-- [x] Corte automático (`SplitRecordFile`), junção de final curto (`ffmpeg -f concat -c copy`) e descarte com remoção de arquivo para sessões abaixo do mínimo
+- [x] Corte automático (`SplitRecordFile` + fallback seguro Parar/Iniciar preservando áudio isolado), junção de final curto (`ffmpeg -f concat -c copy` com `+genpts`/`make_zero`/`+faststart`) e descarte com remoção de arquivo para sessões abaixo do mínimo
+- [x] Interruptor mestre **Ligado/Desligado** na Fila (bloqueando watcher, Steam `seshreel run` e gravação manual) e cancelamento unificado com opção de excluir vídeo em qualquer etapa (Desktop e Android)
 - [x] Pipeline FFmpeg: `ffprobe`, extração de frames `.webp` e thumbnail `#NN` local (0 tokens extras)
 - [x] IA plugável (`agy -p`, `claude -p`, comando customizado, Gemini, OpenAI-compatible, Ollama) com memória entre episódios e prompt editável
 - [x] Pausa inteligente (pausa processamento quando há jogo ativo ou CPU elevada)

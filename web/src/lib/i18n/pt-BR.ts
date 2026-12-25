@@ -46,7 +46,19 @@ export const PT_BR: TranslationDict = {
     paused: 'Pausado',
     failed: 'Falhou',
     done: 'Concluído',
-    youtubePrivate: 'YouTube Privado'
+    youtubePrivate: 'YouTube Privado',
+    recordingOn: 'Ligado',
+    recordingOff: 'Desligado',
+    recordingOffHint: 'Gravação desligada — mesmo se o app abrir sozinho ou pela Steam, não vai gravar.',
+    toggleRecordingLabel: 'Ligar ou desligar gravação automática',
+    cancelTitle: 'Você tem certeza que quer cancelar?',
+    cancelAction: 'Cancelar',
+    cancelKeepFileHint: 'O item será removido da fila, mas o arquivo de vídeo será mantido no disco.',
+    cancelDeleteCheckbox: 'Excluir arquivo de vídeo também',
+    cancelDeleteHint: 'Remove permanentemente o arquivo de vídeo do disco junto com o cancelamento.',
+    cancelConfirmOnly: 'Confirmar cancelamento',
+    cancelConfirmDelete: 'Cancelar e excluir arquivo',
+    cancelBack: 'Voltar'
   },
   games: {
     title: 'Apps',

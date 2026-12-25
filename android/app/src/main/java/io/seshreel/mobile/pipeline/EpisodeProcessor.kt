@@ -14,6 +14,7 @@ import io.seshreel.mobile.domain.UploadProcessingMode
 import io.seshreel.mobile.media.ThumbnailRenderer
 import io.seshreel.mobile.media.VideoEditor
 import io.seshreel.mobile.media.VideoInspector
+import kotlinx.coroutines.CancellationException
 import java.io.File
 
 internal data class ProcessOutcome(
@@ -27,8 +28,15 @@ internal class EpisodeProcessor(
     private val vault: SecretVault,
     private val gemini: GeminiClient,
     private val workDir: File,
-    private val onFail: (Episode, String, String) -> Unit
+    private val onFail: (Episode, String, String) -> Unit,
+    private val isCancelled: (String) -> Boolean = { false }
 ) {
+    private fun checkCancelled(episodeId: String) {
+        if (isCancelled(episodeId)) {
+            throw CancellationException("Episódio cancelado pelo usuário")
+        }
+    }
+
     suspend fun process(
         episodeId: String,
         useAiOverride: Boolean,
@@ -36,6 +44,7 @@ internal class EpisodeProcessor(
         customThumbFile: File?,
         reviewOverride: Boolean?
     ): ProcessOutcome? {
+        checkCancelled(episodeId)
         val cfg = repos.config.value
         var ep = repos.getEpisode(episodeId) ?: return null
         val project = repos.getProject(ep.projectId) ?: repos.getOrCreateDefaultProject()
@@ -59,6 +68,7 @@ internal class EpisodeProcessor(
 
         var workingFile = sourceFile
         if (effectivePreset != EditingPreset.None) {
+            checkCancelled(episodeId)
             ep = ep.copy(state = EpisodeState.Processing, stepLabel = "Editando vídeo")
             repos.upsertEpisode(ep)
 
@@ -93,6 +103,7 @@ internal class EpisodeProcessor(
                 aiPlan = aiPlan
             )
             workingFile = outcome.outputFile
+            checkCancelled(episodeId)
             if (outcome.edited) {
                 probe = VideoInspector.probeFile(workingFile)
                 repos.log(LogLevel.Info, "editor", "Edição concluída: ${outcome.note}")
@@ -111,6 +122,7 @@ internal class EpisodeProcessor(
         }
 
         // 2. Frame extraction
+        checkCancelled(episodeId)
         ep = ep.copy(state = EpisodeState.Processing, stepLabel = "Analisando cenas")
         repos.upsertEpisode(ep)
         val frames = VideoInspector.extractFrames(
@@ -121,6 +133,7 @@ internal class EpisodeProcessor(
         )
 
         // 3. AI metadata (title, description, chapters, thumbnail headline)
+        checkCancelled(episodeId)
         val metadata = if (canUseAi && frames.isNotEmpty()) {
             ep = ep.copy(state = EpisodeState.Processing, stepLabel = "Criando título e descrição")
             repos.upsertEpisode(ep)
@@ -157,6 +170,7 @@ internal class EpisodeProcessor(
         }.trim()
 
         // 4. Thumbnail rendering (Custom / AI / Editorial / Clean / Episode)
+        checkCancelled(episodeId)
         val thumbOut = File(epWork, "thumbnail.jpg")
         var thumbPath: String? = null
         if (!skipThumbnail) {
@@ -209,6 +223,7 @@ internal class EpisodeProcessor(
             thumbnailPath = thumbPath
         )
 
+        checkCancelled(episodeId)
         val shouldReview = ep.uploadMode != UploadProcessingMode.EditOnly &&
             (reviewOverride ?: cfg.reviewBeforePublish)
         if (shouldReview) {

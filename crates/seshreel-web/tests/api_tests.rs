@@ -166,6 +166,7 @@ async fn health_games_hooks_and_diagnostics_endpoints_work() {
 
     // Diagnostics export zip
     let res = app
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/api/diagnostics/export")
@@ -181,4 +182,39 @@ async fn health_games_hooks_and_diagnostics_endpoints_work() {
     );
     let zip_bytes = res.into_body().collect().await.unwrap().to_bytes();
     assert!(!zip_bytes.is_empty());
+
+    // Toggle recording enabled
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/recording/enabled")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"enabled":false}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(text.contains("\"recording_enabled\":false"));
+
+    // Cancel recording
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/recording/cancel")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"delete_file":true}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(text.contains("\"cancelled\":true"));
 }

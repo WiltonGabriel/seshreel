@@ -45,6 +45,14 @@ pub fn build_router(state: WebState) -> Router {
         .route("/api/queue", get(routes::queue::get_queue))
         .route("/api/recording/start", post(routes::queue::start_recording))
         .route("/api/recording/stop", post(routes::queue::stop_recording))
+        .route(
+            "/api/recording/enabled",
+            post(routes::queue::set_recording_enabled),
+        )
+        .route(
+            "/api/recording/cancel",
+            post(routes::queue::cancel_recording),
+        )
         .route("/api/episodes/{id}/retry", post(routes::queue::retry_episode))
         .route(
             "/api/episodes/{id}/publish-without-ai",
