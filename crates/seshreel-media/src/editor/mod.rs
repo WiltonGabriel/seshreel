@@ -1,6 +1,7 @@
 pub mod afk;
 pub mod filtergraph;
 pub mod hw_encoder;
+pub mod lossless_cut;
 pub mod progress;
 pub mod render;
 pub mod silence;
@@ -305,18 +306,21 @@ mod tests {
             width: 1080,
             height: 1920,
             size_bytes: 1,
+            video_timescale: Some(60),
         };
         let vertical_long = VideoProbe {
             duration_secs: 240.0,
             width: 1080,
             height: 1920,
             size_bytes: 1,
+            video_timescale: Some(60),
         };
         let horizontal_short = VideoProbe {
             duration_secs: 90.0,
             width: 1920,
             height: 1080,
             size_bytes: 1,
+            video_timescale: Some(60),
         };
 
         assert!(detect_is_short(&vertical_short, 180, true));

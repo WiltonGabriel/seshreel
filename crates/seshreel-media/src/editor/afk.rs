@@ -3,7 +3,8 @@ use crate::editor::silence::KeepSegment;
 use crate::installer::resolve_media_binary;
 use std::path::Path;
 
-/// Runs FFmpeg `freezedetect` at low resolution/1fps to quickly find long AFK / static-screen intervals `(start, end)` in seconds.
+/// Runs FFmpeg `freezedetect` decoding keyframes only (`-discard nokey`) at low resolution
+/// to quickly find long AFK / static-screen intervals `(start, end)` in seconds.
 pub async fn detect_afk_freezes(
     video_path: &Path,
     min_freeze_secs: u32,
@@ -11,12 +12,20 @@ pub async fn detect_afk_freezes(
     hooks: Option<&FfmpegRunHooks>,
 ) -> Vec<(f64, f64)> {
     let min_secs = min_freeze_secs.max(10);
-    let filter = format!("fps=1,scale=160:-2,freezedetect=n=-35dB:d={min_secs}");
+    let filter = format!("scale=160:-2,freezedetect=n=-35dB:d={min_secs}");
     let ffmpeg = resolve_media_binary("ffmpeg", None);
     let mut cmd = build_low_priority_ffmpeg_command(&ffmpeg.to_string_lossy());
-    cmd.args(["-hide_banner", "-nostats", "-progress", "pipe:1", "-i"])
-        .arg(video_path)
-        .args(["-vf", &filter, "-an", "-f", "null", "-"]);
+    cmd.args([
+        "-hide_banner",
+        "-nostats",
+        "-progress",
+        "pipe:1",
+        "-discard",
+        "nokey",
+        "-i",
+    ])
+    .arg(video_path)
+    .args(["-vf", &filter, "-an", "-f", "null", "-"]);
 
     match run_ffmpeg_streaming(&mut cmd, total_duration_secs, hooks).await {
         Ok(stderr) => parse_freezedetect_stderr(&stderr, total_duration_secs),

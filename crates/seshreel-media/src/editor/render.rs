@@ -2,6 +2,7 @@ use crate::editor::filtergraph::{probe_has_audio, run_filtergraph_render};
 use crate::editor::hw_encoder::{
     detect_hw_video_encoder, effective_cpu_threads, is_full_video_span,
 };
+use crate::editor::lossless_cut::render_lossless_cuts;
 use crate::editor::progress::{
     FfmpegRunHooks, build_low_priority_ffmpeg_command, run_ffmpeg_streaming,
 };
@@ -163,6 +164,35 @@ pub async fn render_edited_video_with_hooks(
             edited: true,
             encoder_used: "Cópia direta (-c:v copy)".to_string(),
         });
+    }
+
+    // Fast-path lossless cut: only cuts (e.g., AFK/static-screen trims), no overlays or audio filters.
+    if !has_lower_third && watermark_path.is_none() && !has_audio_filters && !keep_segments.is_empty()
+    {
+        emit_log(
+            hooks,
+            "Fast-path lossless: cortando trechos sem re-encodar (-c copy)...",
+        );
+        match render_lossless_cuts(&ffmpeg_str, input_path, output_path, keep_segments, hooks).await
+        {
+            Ok(()) => {
+                return Ok(RenderOutcome {
+                    output_path: output_path.to_path_buf(),
+                    edited: true,
+                    encoder_used: "Corte rápido sem re-encode (-c copy)".to_string(),
+                });
+            }
+            Err(e) if e.code == "ffmpeg_cancelled" => return Err(e),
+            Err(e) => {
+                emit_log(
+                    hooks,
+                    format!(
+                        "Corte lossless falhou ({}); usando renderização completa.",
+                        e.root_cause
+                    ),
+                );
+            }
+        }
     }
 
     // Full filtergraph path (cuts / lower-third / watermark)

@@ -72,6 +72,23 @@ pub(super) fn validate_managed_disk_video(path: &Path, dirs: &[PathBuf]) -> Resu
     Ok(path.to_path_buf())
 }
 
+/// Returns true if a filename looks like an already-merged output (e.g. `foo_merged.mp4`
+/// or `foo_merged_1798394059.mp4`), so we never suggest double-merging it with its raw parts.
+pub(crate) fn is_merged_filename(name: &str) -> bool {
+    let stem = Path::new(name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(name)
+        .to_ascii_lowercase();
+    if stem.ends_with("_merged") {
+        return true;
+    }
+    if let Some((_, tail)) = stem.rsplit_once("_merged_") {
+        return !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit());
+    }
+    false
+}
+
 /// Groups chronologically adjacent recordings in the same folder/game that are good merge candidates.
 pub(crate) fn assign_merge_groups(
     items: &mut [RecoverableRecording],
@@ -84,6 +101,9 @@ pub(crate) fn assign_merge_groups(
 
     let mut buckets: HashMap<(String, Option<i64>), Vec<usize>> = HashMap::new();
     for (idx, item) in items.iter().enumerate() {
+        if is_merged_filename(&item.file_name) {
+            continue;
+        }
         let parent = Path::new(&item.file_path)
             .parent()
             .map(|p| p.display().to_string())
@@ -443,5 +463,21 @@ mod tests {
         assert!(items[0].merge_group_id.is_some());
         assert_eq!(items[0].merge_group_id, items[1].merge_group_id);
         assert_eq!(items[0].merge_reason.as_deref(), Some("Gravados em sequência"));
+    }
+
+    #[test]
+    fn excludes_already_merged_files_from_merge_groups() {
+        let mut items = vec![
+            mk_rec("2026-12-27 10-25-44.mp4", "2026-12-27T11:25:00Z", Some(3600.0), Some(1)),
+            mk_rec("2026-12-27 11-25-45.mp4", "2026-12-27T11:33:00Z", Some(442.0), Some(1)),
+            mk_rec("2026-12-27 10-25-44_merged.mp4", "2026-12-27T11:33:30Z", Some(4043.0), Some(1)),
+        ];
+        assign_merge_groups(&mut items, 15);
+        assert!(items[0].merge_group_id.is_some());
+        assert_eq!(items[0].merge_group_id, items[1].merge_group_id);
+        assert!(items[2].merge_group_id.is_none());
+        assert!(is_merged_filename("video_merged.mp4"));
+        assert!(is_merged_filename("video_merged_1798394059.mp4"));
+        assert!(!is_merged_filename("video.mp4"));
     }
 }
