@@ -1,13 +1,24 @@
 use super::{DesktopState, err_payload};
-use chrono::Utc;
+use chrono::{Local, TimeZone, Utc};
 use serde_json::{Value, json};
 use seshreel_core::{
-    DailyQuotaSummary, EditingPreset, Episode, ErrorPayload, ImportVideoOptions,
+    AiProviderKind, DailyQuotaSummary, EditingPreset, Episode, ErrorPayload, ImportVideoOptions,
     RecoverableRecording, UploadProcessingMode, VideoFormatOverride, YoutubePrivacy,
 };
 use seshreel_web::CoordinatorHandle;
 use std::path::PathBuf;
 use tauri::State;
+
+fn start_of_local_today_rfc3339() -> String {
+    let today = Local::now().date_naive();
+    let naive_midnight = today.and_hms_opt(0, 0, 0).expect("valid midnight");
+    Local
+        .from_local_datetime(&naive_midnight)
+        .earliest()
+        .or_else(|| Local.from_local_datetime(&naive_midnight).latest())
+        .map(|dt| dt.with_timezone(&Utc).to_rfc3339())
+        .unwrap_or_else(|| Utc::now().date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc().to_rfc3339())
+}
 
 #[tauri::command]
 pub async fn get_queue(state: State<'_, DesktopState>) -> Result<Value, ErrorPayload> {
@@ -15,10 +26,17 @@ pub async fn get_queue(state: State<'_, DesktopState>) -> Result<Value, ErrorPay
     let smart_pause = state.coordinator.smart_pause_status().await;
     let progress = state.coordinator.episode_progress_map().await;
     let items = state.db.episodes().list_queue().map_err(err_payload)?;
+    let since_today = start_of_local_today_rfc3339();
+    let completed_today = state
+        .db
+        .episodes()
+        .list_completed_since(&since_today, 50)
+        .unwrap_or_default();
     Ok(json!({
         "recording": recording,
         "smart_pause": smart_pause,
         "items": items,
+        "completed_today": completed_today,
         "progress": progress
     }))
 }
@@ -204,12 +222,28 @@ pub async fn get_history(state: State<'_, DesktopState>) -> Result<Vec<Episode>,
 #[tauri::command]
 pub async fn get_quota(state: State<'_, DesktopState>) -> Result<DailyQuotaSummary, ErrorPayload> {
     let cfg = state.db.settings().load_config().unwrap_or_default();
-    let date = Utc::now().format("%Y-%m-%d").to_string();
-    state
+    let date = Local::now().format("%Y-%m-%d").to_string();
+    let (active_provider, active_model) = match cfg.ai.provider {
+        AiProviderKind::Api => ("api", cfg.ai.api_model.as_str()),
+        AiProviderKind::Cli => ("cli", cfg.ai.cli_command.as_str()),
+    };
+    let mut summary = state
         .db
         .quota()
         .daily_summary(&date, cfg.destination.youtube_daily_quota_limit)
-        .map_err(err_payload)
+        .map_err(err_payload)?;
+    summary.ai = state
+        .db
+        .quota()
+        .ai_daily_summary(
+            &date,
+            active_provider,
+            active_model,
+            cfg.ai.daily_token_limit,
+            cfg.ai.daily_request_limit,
+        )
+        .ok();
+    Ok(summary)
 }
 
 #[tauri::command(rename_all = "snake_case")]

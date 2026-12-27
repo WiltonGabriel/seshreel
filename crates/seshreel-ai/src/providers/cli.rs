@@ -1,14 +1,69 @@
 use crate::parser::parse_ai_response;
 use crate::prompt::build_user_prompt;
 use async_trait::async_trait;
+use serde_json::Value;
 use seshreel_core::{
-    AiGenerateRequest, AiGenerateResponse, AiProvider, AiTestResult, AppError, ErrorModule,
+    AiGenerateRequest, AiGenerateResponse, AiProvider, AiTestResult, AiUsageMetrics, AppError,
+    ErrorModule,
 };
 use std::io::ErrorKind;
+use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
+
+fn estimate_tokens(text: &str) -> u64 {
+    (text.chars().count() as u64).div_ceil(4)
+}
+
+/// Extracts optional structured usage metadata if a CLI emits a JSON envelope (e.g. `claude --output-format json`),
+/// otherwise estimates token count from prompt and stdout lengths.
+fn extract_cli_usage(combined_prompt: &str, stdout: &str) -> (String, AiUsageMetrics) {
+    let trimmed = stdout.trim();
+    if let Ok(val) = serde_json::from_str::<Value>(trimmed)
+        && let Some(u) = val.get("usage")
+    {
+        let input_tokens = u["input_tokens"]
+            .as_u64()
+            .or_else(|| u["prompt_tokens"].as_u64())
+            .unwrap_or(0);
+        let output_tokens = u["output_tokens"]
+            .as_u64()
+            .or_else(|| u["completion_tokens"].as_u64())
+            .unwrap_or(0);
+        let total_tokens = u["total_tokens"]
+            .as_u64()
+            .unwrap_or_else(|| input_tokens.saturating_add(output_tokens));
+        let text = val["result"]
+            .as_str()
+            .map(ToString::to_string)
+            .unwrap_or_else(|| stdout.to_string());
+        if total_tokens > 0 {
+            return (
+                text,
+                AiUsageMetrics {
+                    input_tokens,
+                    output_tokens,
+                    total_tokens,
+                    is_estimated: false,
+                },
+            );
+        }
+    }
+
+    let input_tokens = estimate_tokens(combined_prompt);
+    let output_tokens = estimate_tokens(stdout);
+    (
+        stdout.to_string(),
+        AiUsageMetrics {
+            input_tokens,
+            output_tokens,
+            total_tokens: input_tokens.saturating_add(output_tokens),
+            is_estimated: true,
+        },
+    )
+}
 
 /// Local CLI driver (`agy -p`, `claude -p`, `codex exec`, or custom command).
 /// Runs strictly without shell interpolation and confined to the temporary frames folder.
@@ -52,6 +107,80 @@ impl CliAiProvider {
             args.push(prompt.to_string());
         }
         Ok((bin, args, !pass_as_arg))
+    }
+
+    pub async fn call_raw(
+        &self,
+        system_prompt: &str,
+        user_prompt: &str,
+        work_dir: Option<&Path>,
+    ) -> Result<(String, AiUsageMetrics), AppError> {
+        let combined_prompt = if system_prompt.trim().is_empty() {
+            user_prompt.to_string()
+        } else {
+            format!("{system_prompt}\n\n{user_prompt}")
+        };
+        let (bin, args, use_stdin) = self.build_invocation(&combined_prompt)?;
+
+        let mut cmd = Command::new(&bin);
+        cmd.args(&args)
+            .kill_on_drop(true)
+            .stdin(if use_stdin { Stdio::piped() } else { Stdio::null() })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        if let Some(dir) = work_dir {
+            cmd.current_dir(dir);
+        }
+
+        let mut child = cmd.spawn().map_err(|e| classify_spawn_error(&bin, &e))?;
+
+        if use_stdin && let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(combined_prompt.as_bytes()).await;
+            drop(stdin);
+        }
+
+        let output = tokio::time::timeout(self.timeout, child.wait_with_output())
+            .await
+            .map_err(|_| {
+                AppError::new(
+                    ErrorModule::Ai,
+                    "ai_cli_timeout",
+                    format!(
+                        "CLI '{bin}' excedeu o tempo limite ({}s) — pode estar aguardando login interativo",
+                        self.timeout.as_secs()
+                    ),
+                    login_hint_for(&bin),
+                )
+            })?
+            .map_err(|e| {
+                AppError::new(
+                    ErrorModule::Ai,
+                    "ai_cli_wait_failed",
+                    format!("Erro ao aguardar saída de '{bin}': {e}"),
+                    "Verifique os logs do comando local.",
+                )
+            })?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !output.status.success() {
+            return Err(classify_cli_failure(&bin, &stdout, &stderr, output.status.code()));
+        }
+
+        Ok(extract_cli_usage(&combined_prompt, &stdout))
+    }
+
+    pub async fn generate_metadata_with_usage(
+        &self,
+        req: AiGenerateRequest,
+    ) -> Result<(AiGenerateResponse, AiUsageMetrics), AppError> {
+        let work_dir = req.frame_paths.first().and_then(|p| p.parent());
+        let (stdout, usage) = self
+            .call_raw(&req.system_prompt, &build_user_prompt(&req), work_dir)
+            .await?;
+        let parsed = parse_ai_response(&stdout, req.frame_paths.len())?;
+        Ok((parsed, usage))
     }
 }
 
@@ -185,61 +314,8 @@ impl AiProvider for CliAiProvider {
     }
 
     async fn generate_metadata(&self, req: AiGenerateRequest) -> Result<AiGenerateResponse, AppError> {
-        let combined_prompt = format!("{}\n\n{}", req.system_prompt, build_user_prompt(&req));
-        let (bin, args, use_stdin) = self.build_invocation(&combined_prompt)?;
-        let work_dir = req
-            .frame_paths
-            .first()
-            .and_then(|p| p.parent())
-            .map(std::path::Path::to_path_buf);
-
-        let mut cmd = Command::new(&bin);
-        cmd.args(&args)
-            .kill_on_drop(true)
-            .stdin(if use_stdin { Stdio::piped() } else { Stdio::null() })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        if let Some(dir) = work_dir {
-            cmd.current_dir(dir);
-        }
-
-        let mut child = cmd.spawn().map_err(|e| classify_spawn_error(&bin, &e))?;
-
-        if use_stdin && let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(combined_prompt.as_bytes()).await;
-            drop(stdin);
-        }
-
-        let output = tokio::time::timeout(self.timeout, child.wait_with_output())
-            .await
-            .map_err(|_| {
-                AppError::new(
-                    ErrorModule::Ai,
-                    "ai_cli_timeout",
-                    format!(
-                        "CLI '{bin}' excedeu o tempo limite ({}s) — pode estar aguardando login interativo",
-                        self.timeout.as_secs()
-                    ),
-                    login_hint_for(&bin),
-                )
-            })?
-            .map_err(|e| {
-                AppError::new(
-                    ErrorModule::Ai,
-                    "ai_cli_wait_failed",
-                    format!("Erro ao aguardar saída de '{bin}': {e}"),
-                    "Verifique os logs do comando local.",
-                )
-            })?;
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if !output.status.success() {
-            return Err(classify_cli_failure(&bin, &stdout, &stderr, output.status.code()));
-        }
-
-        parse_ai_response(&stdout, req.frame_paths.len())
+        let (resp, _) = self.generate_metadata_with_usage(req).await?;
+        Ok(resp)
     }
 
     async fn test_connection(&self) -> Result<AiTestResult, AppError> {

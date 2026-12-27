@@ -25,71 +25,28 @@ impl SessionCoordinator {
         let password = self.secrets.get(SECRET_OBS_PASSWORD).ok().flatten();
         let game_only = cfg.obs.audio_mode.trim().eq_ignore_ascii_case("game_only");
         let client = ObsWsClient::new(cfg.obs.clone(), password);
-        let mut launched_by_us = false;
 
         if game_only {
             let _ = client.prepare_audio_isolation().await;
         }
 
-        match client.connect().await {
-            Ok(info) => {
-                if info.is_recording {
-                    let _ = client.disconnect().await;
-                    return Err(AppError::obs(
-                        "obs_manual_recording_active",
-                        "O OBS já está gravando manualmente.",
-                        "Pare a gravação manual no OBS antes de rodar o teste de 5s.",
-                    ));
-                }
+        let (info, launched_by_us) = self
+            .connect_or_auto_launch_obs(&client, &cfg.obs, None, 1)
+            .await?;
+        if info.is_recording {
+            let _ = client.disconnect().await;
+            if launched_by_us && cfg.obs.auto_close {
+                self.obs_process
+                    .lock()
+                    .await
+                    .stop_if_launched_by_us_async()
+                    .await;
             }
-            Err(first_err) if cfg.obs.auto_launch => {
-                let mut pm = self.obs_process.lock().await;
-                match pm.launch_if_configured(&cfg.obs) {
-                    Ok(true) => {
-                        launched_by_us = true;
-                        drop(pm);
-                        let mut connected = false;
-                        for _ in 0..24 {
-                            tokio::time::sleep(Duration::from_millis(500)).await;
-                            if client.connect().await.is_ok() {
-                                connected = true;
-                                break;
-                            }
-                            if self.obs_process.lock().await.has_exited() {
-                                break;
-                            }
-                        }
-                        if !connected {
-                            let _ = client.disconnect().await;
-                            self.obs_process
-                                .lock()
-                                .await
-                                .stop_if_launched_by_us_async()
-                                .await;
-                            return Err(AppError::obs(
-                                "obs_auto_launch_timeout",
-                                format!(
-                                    "OBS foi iniciado, mas não respondeu no WebSocket em 12s ({})",
-                                    first_err.root_cause
-                                ),
-                                "Confirme se o servidor WebSocket está ativo no OBS.",
-                            ));
-                        }
-                    }
-                    Ok(false) => {
-                        let _ = client.disconnect().await;
-                        return Err(first_err);
-                    }
-                    Err(e) => {
-                        let _ = client.disconnect().await;
-                        return Err(e);
-                    }
-                }
-            }
-            Err(e) => {
-                let _ = client.disconnect().await;
-                return Err(e);
-            }
+            return Err(AppError::obs(
+                "obs_manual_recording_active",
+                "O OBS já está gravando manualmente.",
+                "Pare a gravação manual no OBS antes de rodar o teste de 5s.",
+            ));
         }
 
         let tmp_dir = self.data_dir.join("tmp").join("test_rec");

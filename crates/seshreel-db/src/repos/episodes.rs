@@ -258,6 +258,27 @@ impl EpisodesRepo {
         })
     }
 
+    pub fn list_completed_since(
+        &self,
+        since_rfc3339: &str,
+        limit: usize,
+    ) -> Result<Vec<Episode>, AppError> {
+        self.db.with_conn(|conn| {
+            let sql = format!(
+                "SELECT {EPISODE_SELECT_COLS}
+                 FROM episodes e
+                 JOIN games g ON g.id = e.game_id
+                 WHERE e.state = 'done'
+                   AND COALESCE(e.completed_at, e.updated_at) >= ?1
+                 ORDER BY COALESCE(e.completed_at, e.updated_at) DESC
+                 LIMIT ?2"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(rusqlite::params![since_rfc3339, limit as i64], map_episode_row)?;
+            rows.collect()
+        })
+    }
+
     pub fn list_uploaded_with_local_files_oldest_first(&self) -> Result<Vec<Episode>, AppError> {
         self.db.with_conn(|conn| {
             let sql = format!(

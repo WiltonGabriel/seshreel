@@ -20,12 +20,14 @@ export const queueApi = {
           recording: LiveRecordingStatus;
           smart_pause?: SmartPauseStatus;
           items: Episode[];
+          completed_today?: Episode[];
           progress?: Record<string, EpisodeLiveProgress>;
         }>('get_queue')
       : httpRequest<{
           recording: LiveRecordingStatus;
           smart_pause?: SmartPauseStatus;
           items: Episode[];
+          completed_today?: Episode[];
           progress?: Record<string, EpisodeLiveProgress>;
         }>('/api/queue'),
 
@@ -70,7 +72,7 @@ export const queueApi = {
           body: JSON.stringify({ delete_file: deleteFile })
         }),
 
-  openEpisodeFile: (id: string, kind: 'source' | 'final' | 'folder' = 'source') =>
+  openEpisodeFile: (id: string, kind: 'source' | 'edited' | 'final' | 'folder' = 'source') =>
     isTauri()
       ? tauriCall<{ opened: boolean }>('open_episode_file', { id, kind })
       : httpRequest<{ opened: boolean }>(`/api/episodes/${id}/open-file`, {

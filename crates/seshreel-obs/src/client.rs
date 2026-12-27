@@ -365,6 +365,25 @@ impl ObsController for ObsWsClient {
                 "Verifique se há espaço em disco e se o OBS está pronto para gravar.",
             )
         })?;
+
+        // Wait until OBS reports `status.active == true` so the watchdog never sees
+        // a transient false right after Stop+Restart fallback.
+        let mut resumed = false;
+        for _ in 0..30 {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            if let Ok(status) = client.recording().status().await
+                && status.active
+            {
+                resumed = true;
+                break;
+            }
+        }
+        if !resumed {
+            tracing::warn!(
+                module = "obs",
+                "OBS não confirmou gravação ativa em 4.5s após corte automático; aguardando janela de tolerância."
+            );
+        }
         Ok(())
     }
 

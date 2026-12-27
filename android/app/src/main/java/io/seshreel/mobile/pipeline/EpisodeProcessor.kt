@@ -67,6 +67,7 @@ internal class EpisodeProcessor(
         }
 
         var workingFile = sourceFile
+        var skipRecommendedReason: String? = null
         if (effectivePreset != EditingPreset.None) {
             checkCancelled(episodeId)
             ep = ep.copy(state = EpisodeState.Processing, stepLabel = "Editando vídeo")
@@ -85,12 +86,17 @@ internal class EpisodeProcessor(
                     durationSecs = probe.durationSecs,
                     isShort = ep.isShort,
                     userContext = ep.userContext,
-                    frameFiles = previewFrames
+                    frameFiles = previewFrames,
+                    episodeId = episodeId
                 ).getOrElse { err ->
                     repos.log(LogLevel.Warn, "ai", "Plano de edição IA falhou: ${err.message}")
                     null
                 }
             } else null
+
+            if (aiPlan?.skipRecommended == true) {
+                skipRecommendedReason = aiPlan.skipReason ?: "IA recomendou revisar antes de publicar"
+            }
 
             val editedOut = File(epWork, "edited.mp4")
             val outcome = VideoEditor.editVideo(
@@ -146,7 +152,8 @@ internal class EpisodeProcessor(
                 isShort = ep.isShort,
                 userContext = ep.userContext,
                 projectCustomPrompt = project.customAiPrompt,
-                frameFiles = frames
+                frameFiles = frames,
+                episodeId = episodeId
             ).getOrElse { err ->
                 repos.log(
                     LogLevel.Warn,
@@ -193,7 +200,8 @@ internal class EpisodeProcessor(
                         referenceFrame = refFrame,
                         title = finalTitle,
                         headline = headline,
-                        outFile = thumbOut
+                        outFile = thumbOut,
+                        episodeId = episodeId
                     ).onFailure { err ->
                         repos.log(LogLevel.Warn, "ai", "Capa IA falhou (${err.message}); usando Editorial.")
                     }.isSuccess
@@ -224,10 +232,21 @@ internal class EpisodeProcessor(
         )
 
         checkCancelled(episodeId)
+        val isTooShort = ep.uploadMode != UploadProcessingMode.Ready &&
+            ep.uploadMode != UploadProcessingMode.EditOnly &&
+            probe.durationSecs < 5.0
+        val forceReviewReason = when {
+            isTooShort -> "Vídeo muito curto (< 5s) - revise antes de publicar"
+            skipRecommendedReason != null -> skipRecommendedReason
+            else -> null
+        }
         val shouldReview = ep.uploadMode != UploadProcessingMode.EditOnly &&
-            (reviewOverride ?: cfg.reviewBeforePublish)
+            (forceReviewReason != null || (reviewOverride ?: cfg.reviewBeforePublish))
         if (shouldReview) {
-            ep = ep.copy(state = EpisodeState.AwaitingReview, stepLabel = "Aguardando sua aprovação")
+            ep = ep.copy(
+                state = EpisodeState.AwaitingReview,
+                stepLabel = forceReviewReason ?: "Aguardando sua aprovação"
+            )
             repos.upsertEpisode(ep)
             repos.log(LogLevel.Info, "pipeline", "Pronto para revisar: $finalTitle")
             return ProcessOutcome(ep, awaitingReview = true)

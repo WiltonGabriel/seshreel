@@ -13,6 +13,7 @@ pub(crate) fn spawn_disk_guard_loop(coord: Arc<SessionCoordinator>) -> tokio::ta
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(10));
         let mut storage_ticks: u64 = 0;
+        let mut storage_warned = false;
         loop {
             ticker.tick().await;
             storage_ticks += 1;
@@ -43,12 +44,14 @@ pub(crate) fn spawn_disk_guard_loop(coord: Arc<SessionCoordinator>) -> tokio::ta
                     }
                 }
 
-                let storage = coord.compute_app_storage_status().await;
+                let mut storage = coord.compute_app_storage_status().await;
                 if storage.exceeded
                     && cfg.rules.max_app_storage_action == StorageLimitAction::CleanupUploaded
                 {
                     let _ = coord.perform_cleanup_uploaded_files().await;
-                } else if storage.warning && cfg.rules.max_app_storage_gb > 0 {
+                    storage = coord.compute_app_storage_status().await;
+                }
+                if (storage.warning || storage.exceeded) && cfg.rules.max_app_storage_gb > 0 {
                     tracing::warn!(
                         module = "storage",
                         "Uso de armazenamento do SeshReel em {:.1} GB / {} GB ({:.0}%).",
@@ -56,6 +59,22 @@ pub(crate) fn spawn_disk_guard_loop(coord: Arc<SessionCoordinator>) -> tokio::ta
                         storage.max_gb,
                         storage.usage_pct
                     );
+                    if !storage_warned {
+                        storage_warned = true;
+                        notify_event(
+                            &cfg.notifications,
+                            coord.secrets.as_ref(),
+                            "SeshReel - Armazenamento do app alto",
+                            &format!(
+                                "Uso atual em {:.1} GB de {} GB ({:.0}%).",
+                                storage.used_gb, storage.max_gb, storage.usage_pct
+                            ),
+                            storage.exceeded,
+                        )
+                        .await;
+                    }
+                } else {
+                    storage_warned = false;
                 }
             }
 
@@ -128,13 +147,9 @@ impl SessionCoordinator {
         }
 
         let mut paths = vec![self.data_dir.clone()];
-        if let Some(out) = cfg
-            .destination
-            .local_output_dir
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-        {
-            paths.push(PathBuf::from(out));
+        let out_dir = crate::processor::resolve_output_dir(&cfg, &self.data_dir);
+        if out_dir != self.data_dir {
+            paths.push(out_dir);
         }
         let status = tokio::task::spawn_blocking(move || calculate_app_storage(&paths, max_gb))
             .await

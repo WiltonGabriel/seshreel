@@ -37,9 +37,25 @@ class VideoPipeline(
     private val inFlightIds = ConcurrentHashMap.newKeySet<String>()
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val cancelledIds = ConcurrentHashMap.newKeySet<String>()
+    private val pausedIds = ConcurrentHashMap.newKeySet<String>()
 
     private val importsDir = File(context.filesDir, "imports").apply { mkdirs() }
     private val workDir = File(context.filesDir, "work").apply { mkdirs() }
+
+    init {
+        gemini.onUsageRecorded = { epId, model, op, usage, status, errMsg ->
+            repos.recordAiUsage(
+                episodeId = epId,
+                model = model,
+                operation = op,
+                inputTokens = usage?.inputTokens ?: 0L,
+                outputTokens = usage?.outputTokens ?: 0L,
+                totalTokens = usage?.totalTokens ?: 0L,
+                status = status,
+                errorMessage = errMsg
+            )
+        }
+    }
 
     private val processor = EpisodeProcessor(
         context = context,
@@ -48,7 +64,7 @@ class VideoPipeline(
         gemini = gemini,
         workDir = workDir,
         onFail = ::failEpisode,
-        isCancelled = { id -> id in cancelledIds }
+        isCancelled = { id -> id in cancelledIds || id in pausedIds }
     )
     private val publisher = EpisodePublisher(
         context = context,
@@ -56,7 +72,7 @@ class VideoPipeline(
         vault = vault,
         youtube = youtube,
         onFail = ::failEpisode,
-        isCancelled = { id -> id in cancelledIds }
+        isCancelled = { id -> id in cancelledIds || id in pausedIds }
     )
 
     fun enqueueVideos(uris: List<Uri>, options: UploadOptions) {
@@ -68,7 +84,9 @@ class VideoPipeline(
                     if (epId in cancelledIds) return@launch
                     importAndProcess(epId, uri, options)
                 } catch (_: CancellationException) {
-                    File(workDir, epId).deleteRecursively()
+                    if (epId !in pausedIds) {
+                        File(workDir, epId).deleteRecursively()
+                    }
                 } catch (err: Throwable) {
                     repos.log(
                         LogLevel.Error,
@@ -149,11 +167,12 @@ class VideoPipeline(
     fun retryEpisode(episodeId: String, useAi: Boolean = true) {
         if (!inFlightIds.add(episodeId)) return
         cancelledIds.remove(episodeId)
+        pausedIds.remove(episodeId)
         val job = scope.launch {
             try {
                 pipelineMutex.lock()
                 try {
-                    if (episodeId in cancelledIds) return@launch
+                    if (episodeId in cancelledIds || episodeId in pausedIds) return@launch
                     val outcome = processor.process(
                         episodeId = episodeId,
                         useAiOverride = useAi,
@@ -165,9 +184,11 @@ class VideoPipeline(
                         publisher.publish(outcome.episode)
                     }
                 } catch (_: CancellationException) {
-                    File(workDir, episodeId).deleteRecursively()
+                    if (episodeId !in pausedIds) {
+                        File(workDir, episodeId).deleteRecursively()
+                    }
                 } catch (err: Throwable) {
-                    if (episodeId !in cancelledIds) {
+                    if (episodeId !in cancelledIds && episodeId !in pausedIds) {
                         repos.getEpisode(episodeId)?.let { ep ->
                             failEpisode(ep, err.message ?: "Erro ao reprocessar.", "Tente novamente.")
                         }
@@ -182,6 +203,26 @@ class VideoPipeline(
             }
         }
         activeJobs[episodeId] = job
+    }
+
+    fun togglePause(episodeId: String) {
+        val ep = repos.getEpisode(episodeId) ?: return
+        if (ep.state == EpisodeState.Paused || episodeId in pausedIds) {
+            pausedIds.remove(episodeId)
+            repos.upsertEpisode(ep.copy(state = EpisodeState.Queued, stepLabel = "Retomando"))
+            retryEpisode(episodeId, useAi = ep.useAi)
+            repos.log(LogLevel.Info, "pipeline", "Episódio retomado na fila.")
+        } else {
+            pausedIds.add(episodeId)
+            activeJobs.remove(episodeId)?.cancel()
+            repos.upsertEpisode(
+                ep.copy(
+                    state = EpisodeState.Paused,
+                    stepLabel = "Pausado pelo usuário"
+                )
+            )
+            repos.log(LogLevel.Info, "pipeline", "Episódio pausado na fila.")
+        }
     }
 
     fun approveEpisode(episodeId: String, editedTitle: String, editedDescription: String) {
@@ -220,6 +261,7 @@ class VideoPipeline(
     }
 
     fun cancelEpisode(episodeId: String, deleteFiles: Boolean) {
+        pausedIds.remove(episodeId)
         cancelledIds.add(episodeId)
         activeJobs.remove(episodeId)?.cancel()
         val ep = repos.getEpisode(episodeId)

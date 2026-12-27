@@ -23,7 +23,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,6 +50,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +64,19 @@ import io.seshreel.mobile.ui.components.CancelEpisodeDialog
 import io.seshreel.mobile.ui.components.UploadHubCard
 import io.seshreel.mobile.ui.theme.SrColors
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+private fun startOfLocalTodayMillis(): Long {
+    return Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}
 
 @Composable
 fun QueueScreen(
@@ -72,12 +92,21 @@ fun QueueScreen(
     onClearShared: () -> Unit,
     onApprove: (String, String, String) -> Unit,
     onRetry: (String, Boolean) -> Unit,
+    onTogglePause: (String) -> Unit,
     onCancel: (String, Boolean) -> Unit
 ) {
     val activeItems = remember(episodes) {
         episodes.filter { it.state != EpisodeState.Done }
     }
+    val completedToday = remember(episodes) {
+        val todayStart = startOfLocalTodayMillis()
+        episodes
+            .filter { it.state == EpisodeState.Done && it.updatedAt >= todayStart }
+            .sortedByDescending { it.updatedAt }
+    }
     var cancelTarget by remember { mutableStateOf<Episode?>(null) }
+    var completedOpen by remember { mutableStateOf(true) }
+    val clipboard = LocalClipboardManager.current
     val scheme = MaterialTheme.colorScheme
 
     LazyColumn(
@@ -150,8 +179,115 @@ fun QueueScreen(
                     episode = ep,
                     onApprove = onApprove,
                     onRetry = onRetry,
+                    onTogglePause = { onTogglePause(ep.id) },
                     onRequestCancel = { cancelTarget = ep }
                 )
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { completedOpen = !completedOpen }
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.CheckCircle, null, tint = SrColors.Success, modifier = Modifier.size(16.dp))
+                    Text(
+                        "CONCLUÍDOS HOJE (${completedToday.size})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurfaceVariant,
+                        letterSpacing = 1.sp
+                    )
+                }
+                Icon(
+                    if (completedOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (completedOpen) {
+            if (completedToday.isEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = scheme.surface),
+                        border = BorderStroke(1.dp, scheme.outline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                "Nenhum vídeo concluído hoje ainda.",
+                                fontSize = 12.sp,
+                                color = scheme.onSurfaceVariant
+                            )
+                            Text(
+                                "Mostra apenas os concluídos hoje, some automaticamente amanhã.",
+                                fontSize = 11.sp,
+                                color = scheme.onSurfaceVariant.copy(alpha = 0.75f)
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(completedToday, key = { "done_${it.id}" }) { ep ->
+                    val timeText = remember(ep.updatedAt) {
+                        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ep.updatedAt))
+                    }
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = scheme.surface),
+                        border = BorderStroke(1.dp, scheme.outline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    ep.title ?: "${ep.projectName} #${String.format("%02d", ep.episodeNumber)}",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    "$timeText · ${if (ep.youtubeVideoId != null) "YouTube" else "Galeria"}${if (ep.durationSecs > 0) " · ${ep.durationSecs}s" else ""}",
+                                    fontSize = 11.sp,
+                                    color = scheme.onSurfaceVariant
+                                )
+                            }
+                            if (ep.youtubeVideoId != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(scheme.surfaceVariant)
+                                        .clickable {
+                                            clipboard.setText(AnnotatedString("https://youtu.be/${ep.youtubeVideoId}"))
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(12.dp))
+                                    Text("Link", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -175,6 +311,7 @@ private fun QueueEpisodeCard(
     episode: Episode,
     onApprove: (String, String, String) -> Unit,
     onRetry: (String, Boolean) -> Unit,
+    onTogglePause: () -> Unit,
     onRequestCancel: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -183,13 +320,13 @@ private fun QueueEpisodeCard(
 
     val badgeColor = when (episode.state) {
         EpisodeState.Failed -> SrColors.Error
-        EpisodeState.AwaitingReview -> SrColors.Warning
+        EpisodeState.AwaitingReview, EpisodeState.Paused -> SrColors.Warning
         EpisodeState.Uploading -> SrColors.Indigo
         else -> SrColors.Success
     }
     val badgeBg = when (episode.state) {
         EpisodeState.Failed -> SrColors.ErrorSoft
-        EpisodeState.AwaitingReview -> SrColors.WarningSoft
+        EpisodeState.AwaitingReview, EpisodeState.Paused -> SrColors.WarningSoft
         EpisodeState.Uploading -> SrColors.IndigoSoft
         else -> SrColors.SuccessSoft
     }
@@ -238,6 +375,35 @@ private fun QueueEpisodeCard(
                             fontWeight = FontWeight.SemiBold,
                             color = badgeColor
                         )
+                    }
+                    if (episode.state == EpisodeState.Queued ||
+                        episode.state == EpisodeState.Processing ||
+                        episode.state == EpisodeState.Uploading ||
+                        episode.state == EpisodeState.Paused
+                    ) {
+                        val paused = episode.state == EpisodeState.Paused
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (paused) SrColors.IndigoSoft else scheme.surfaceVariant)
+                                .clickable(onClick = onTogglePause)
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                contentDescription = if (paused) "Retomar" else "Pausar",
+                                tint = if (paused) SrColors.Indigo else scheme.onSurface,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                if (paused) "Retomar" else "Pausar",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (paused) SrColors.Indigo else scheme.onSurface
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier

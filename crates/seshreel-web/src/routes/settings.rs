@@ -152,6 +152,27 @@ pub async fn test_ai(State(state): State<WebState>, Json(payload): Json<TestAiPa
             (StatusCode::OK, Json(result)).into_response()
         }
         Err(e) => {
+            if matches!(e.code.as_str(), "ai_rate_limited" | "ai_cli_quota_exceeded") {
+                let usage_date = chrono::Local::now().format("%Y-%m-%d").to_string();
+                let (provider, model) = match payload.config.provider {
+                    seshreel_core::AiProviderKind::Api => ("api", payload.config.api_model.as_str()),
+                    seshreel_core::AiProviderKind::Cli => ("cli", payload.config.cli_command.as_str()),
+                };
+                let _ = state.db.quota().record_ai_usage(
+                    &usage_date,
+                    provider,
+                    model,
+                    "test",
+                    None,
+                    0,
+                    0,
+                    0,
+                    false,
+                    "quota_exceeded",
+                    Some(&e.code),
+                    Some(&e.root_cause),
+                );
+            }
             tracing::error!(
                 module = "ai",
                 error_code = %e.code,

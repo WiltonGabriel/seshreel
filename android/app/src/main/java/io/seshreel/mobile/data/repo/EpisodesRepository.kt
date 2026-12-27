@@ -67,6 +67,7 @@ class EpisodesRepository(private val db: LocalDb) {
     /**
      * Marks any episodes left in-flight (Queued/Processing/Uploading) after an OS kill/crash
      * as Failed so the user can cleanly retry them instead of seeing forever-spinning items.
+     * Manually paused episodes are preserved.
      */
     fun recoverStaleEpisodes() {
         val stale = loadEpisodesFromDb().filter {

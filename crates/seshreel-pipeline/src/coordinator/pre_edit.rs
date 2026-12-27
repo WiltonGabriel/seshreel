@@ -171,7 +171,8 @@ impl SessionCoordinator {
                         break;
                     }
 
-                    if remaining == Some(0) {
+                    let user_paused = registry.is_user_paused(&ep_id).await;
+                    if remaining == Some(0) && !user_paused {
                         break;
                     }
 
@@ -188,11 +189,29 @@ impl SessionCoordinator {
                         false
                     };
 
-                    if let Some(ref mut secs) = remaining {
+                    if user_paused {
+                        let _ = db.episodes().update_state(
+                            &ep_id,
+                            EpisodeState::Processing,
+                            Some("paused_user"),
+                        );
+                        registry
+                            .update_progress(&ep_id, |p| {
+                                p.paused_by_user = true;
+                                p.paused_by_game = game_running;
+                            })
+                            .await;
+                    } else if let Some(ref mut secs) = remaining {
+                        let _ = db.episodes().update_state(
+                            &ep_id,
+                            EpisodeState::Processing,
+                            Some("waiting_edit"),
+                        );
                         registry
                             .update_progress(&ep_id, |p| {
                                 p.stage = "waiting_edit".to_string();
                                 p.awaiting_confirmation = false;
+                                p.paused_by_user = false;
                                 p.paused_by_game = game_running;
                                 p.wait_remaining_secs = Some(*secs);
                             })
@@ -202,10 +221,16 @@ impl SessionCoordinator {
                             *secs -= 1;
                         }
                     } else {
+                        let _ = db.episodes().update_state(
+                            &ep_id,
+                            EpisodeState::Processing,
+                            Some("awaiting_edit_confirm"),
+                        );
                         registry
                             .update_progress(&ep_id, |p| {
                                 p.stage = "awaiting_edit_confirm".to_string();
                                 p.awaiting_confirmation = true;
+                                p.paused_by_user = false;
                                 p.paused_by_game = game_running;
                                 p.wait_remaining_secs = None;
                             })
@@ -264,7 +289,7 @@ impl SessionCoordinator {
     }
 }
 
-fn apply_pre_edit_overrides(
+pub(super) fn apply_pre_edit_overrides(
     db: &seshreel_db::Database,
     ep_id: &str,
     editing_preset: Option<seshreel_core::EditingPreset>,

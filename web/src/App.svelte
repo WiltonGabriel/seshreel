@@ -69,6 +69,7 @@
     obs_connected: false
   });
   let queueItems = $state<Episode[]>([]);
+  let completedToday = $state<Episode[]>([]);
   let progressMap = $state<Record<string, EpisodeLiveProgress>>({});
   let smartPause = $state<SmartPauseStatus | null>(null);
   let games = $state<Game[]>([]);
@@ -150,6 +151,7 @@
     if (q.status === 'fulfilled') {
       recording = q.value.recording;
       queueItems = q.value.items;
+      completedToday = q.value.completed_today ?? [];
       progressMap = q.value.progress ?? {};
       smartPause = q.value.smart_pause ?? null;
     }
@@ -273,6 +275,7 @@
             };
           }
           queueItems = q.items;
+          completedToday = q.completed_today ?? [];
           progressMap = q.progress ?? {};
           smartPause = q.smart_pause ?? null;
           if (q.items.length < prevQueueLen) {
@@ -335,6 +338,7 @@
           {games}
           {config}
           items={queueItems}
+          {completedToday}
           {progressMap}
           {smartPause}
           {t}
@@ -384,6 +388,10 @@
           onOpenSource={(id) =>
             runAction(async () => {
               await api.openEpisodeFile(id, 'source');
+            })}
+          onOpenEdited={(id) =>
+            runAction(async () => {
+              await api.openEpisodeFile(id, 'edited');
             })}
           onOpenGames={() => (activeTab = 'jogos')}
           onImported={() => void refreshAll()}

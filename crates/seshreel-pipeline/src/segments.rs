@@ -111,6 +111,11 @@ pub fn dedupe_remux_pairs(files: Vec<PathBuf>, primary_output: Option<&str>) -> 
         .collect()
 }
 
+/// Returns true when a trailing segment is too short (or unreadable `0.0s`) to publish alone.
+pub fn is_micro_tail_segment(duration_secs: f64) -> bool {
+    duration_secs <= 5.0
+}
+
 /// Plans lossless short-tail merging when the trailing segment is shorter than `short_tail_merge_mins`.
 pub fn plan_session_segments(
     segments: &[(PathBuf, f64)],
@@ -217,5 +222,14 @@ mod tests {
                 SegmentPlan::Single(PathBuf::from("b.mp4")),
             ]
         );
+    }
+
+    #[test]
+    fn identifies_micro_tail_segments() {
+        assert!(is_micro_tail_segment(0.0));
+        assert!(is_micro_tail_segment(2.0));
+        assert!(is_micro_tail_segment(5.0));
+        assert!(!is_micro_tail_segment(5.1));
+        assert!(!is_micro_tail_segment(60.0));
     }
 }

@@ -60,6 +60,13 @@ export interface TranslationDict {
     cancelConfirmOnly: string;
     cancelConfirmDelete: string;
     cancelBack: string;
+    pauseAction: string;
+    resumeAction: string;
+    pausedByUser: string;
+    completedToday: string;
+    completedTodayHint: string;
+    completedTodayEmpty: string;
+    cancelOrPauseHint: string;
   };
   games: {
     title: string;

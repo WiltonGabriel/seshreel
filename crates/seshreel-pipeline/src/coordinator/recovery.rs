@@ -162,7 +162,10 @@ impl SessionCoordinator {
                     matches!(ep.state, EpisodeState::Processing | EpisodeState::Uploading);
                 let is_paused = matches!(
                     ep.substate.as_deref(),
-                    Some("awaiting_review") | Some("paused_quota")
+                    Some("awaiting_edit_confirm")
+                        | Some("awaiting_review")
+                        | Some("paused_quota")
+                        | Some("paused_user")
                 );
                 if is_in_flight && !is_paused {
                     let err = AppError::system(

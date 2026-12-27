@@ -6,9 +6,14 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use reqwest::Client;
 use serde_json::{Value, json};
 use seshreel_core::{
-    AiGenerateRequest, AiGenerateResponse, AiProvider, AiTestResult, AppError, ErrorModule,
+    AiGenerateRequest, AiGenerateResponse, AiProvider, AiTestResult, AiUsageMetrics, AppError,
+    ErrorModule,
 };
 use std::time::{Duration, Instant};
+
+fn estimate_tokens(text: &str) -> u64 {
+    (text.chars().count() as u64).div_ceil(4)
+}
 
 /// Remote/local HTTP API driver supporting Gemini API, OpenAI-compatible APIs, and Ollama.
 pub struct ApiAiProvider {
@@ -53,13 +58,13 @@ impl ApiAiProvider {
             })
     }
 
-    async fn call_gemini(
+    async fn call_gemini_with_usage(
         &self,
         system_prompt: &str,
         user_prompt: &str,
         frames: &[std::path::PathBuf],
         audio_path: Option<&std::path::Path>,
-    ) -> Result<String, AppError> {
+    ) -> Result<(String, AiUsageMetrics), AppError> {
         let key = self.require_api_key()?;
         let url = format!(
             "{}/v1beta/models/{}:generateContent",
@@ -135,7 +140,7 @@ impl ApiAiProvider {
             )
         })?;
 
-        json["candidates"][0]["content"]["parts"]
+        let raw_text = json["candidates"][0]["content"]["parts"]
             .as_array()
             .and_then(|parts| {
                 parts
@@ -152,15 +157,43 @@ impl ApiAiProvider {
                     "Gemini API retornou resposta vazia",
                     "Tente novamente ou verifique os limites da sua chave API.",
                 )
-            })
+            })?;
+
+        let usage = if let Some(meta) = json.get("usageMetadata") {
+            let input_tokens = meta["promptTokenCount"].as_u64().unwrap_or(0);
+            let output_tokens = meta["candidatesTokenCount"]
+                .as_u64()
+                .unwrap_or(0)
+                .saturating_add(meta["thoughtsTokenCount"].as_u64().unwrap_or(0));
+            let total_tokens = meta["totalTokenCount"]
+                .as_u64()
+                .unwrap_or_else(|| input_tokens.saturating_add(output_tokens));
+            AiUsageMetrics {
+                input_tokens,
+                output_tokens,
+                total_tokens,
+                is_estimated: false,
+            }
+        } else {
+            let input_tokens = estimate_tokens(system_prompt) + estimate_tokens(user_prompt);
+            let output_tokens = estimate_tokens(&raw_text);
+            AiUsageMetrics {
+                input_tokens,
+                output_tokens,
+                total_tokens: input_tokens + output_tokens,
+                is_estimated: true,
+            }
+        };
+
+        Ok((raw_text, usage))
     }
 
-    async fn call_openai_compat(
+    async fn call_openai_compat_with_usage(
         &self,
         system_prompt: &str,
         user_prompt: &str,
         frames: &[std::path::PathBuf],
-    ) -> Result<String, AppError> {
+    ) -> Result<(String, AiUsageMetrics), AppError> {
         let url = format!("{}/chat/completions", self.base_url);
         let mut content = vec![json!({ "type": "text", "text": user_prompt })];
         for path in frames {
@@ -214,7 +247,7 @@ impl ApiAiProvider {
             )
         })?;
 
-        json["choices"][0]["message"]["content"]
+        let raw_text = json["choices"][0]["message"]["content"]
             .as_str()
             .map(ToString::to_string)
             .ok_or_else(|| {
@@ -224,8 +257,50 @@ impl ApiAiProvider {
                     "API retornou resposta vazia",
                     "Verifique se o modelo escolhido suporta texto/visão.",
                 )
-            })
+            })?;
+
+        let usage = if let Some(u) = json.get("usage") {
+            let input_tokens = u["prompt_tokens"].as_u64().unwrap_or(0);
+            let output_tokens = u["completion_tokens"].as_u64().unwrap_or(0);
+            let total_tokens = u["total_tokens"]
+                .as_u64()
+                .unwrap_or_else(|| input_tokens.saturating_add(output_tokens));
+            AiUsageMetrics {
+                input_tokens,
+                output_tokens,
+                total_tokens,
+                is_estimated: false,
+            }
+        } else {
+            let input_tokens = estimate_tokens(system_prompt) + estimate_tokens(user_prompt);
+            let output_tokens = estimate_tokens(&raw_text);
+            AiUsageMetrics {
+                input_tokens,
+                output_tokens,
+                total_tokens: input_tokens + output_tokens,
+                is_estimated: true,
+            }
+        };
+
+        Ok((raw_text, usage))
     }
+
+    pub async fn call_raw_with_usage(
+        &self,
+        system_prompt: &str,
+        user_prompt: &str,
+        frames: &[std::path::PathBuf],
+        audio_path: Option<&std::path::Path>,
+    ) -> Result<(String, AiUsageMetrics), AppError> {
+        if self.is_gemini() {
+            self.call_gemini_with_usage(system_prompt, user_prompt, frames, audio_path)
+                .await
+        } else {
+            self.call_openai_compat_with_usage(system_prompt, user_prompt, frames)
+                .await
+        }
+    }
+
     pub async fn call_raw(
         &self,
         system_prompt: &str,
@@ -233,13 +308,27 @@ impl ApiAiProvider {
         frames: &[std::path::PathBuf],
         audio_path: Option<&std::path::Path>,
     ) -> Result<String, AppError> {
-        if self.is_gemini() {
-            self.call_gemini(system_prompt, user_prompt, frames, audio_path)
-                .await
-        } else {
-            self.call_openai_compat(system_prompt, user_prompt, frames)
-                .await
-        }
+        let (text, _) = self
+            .call_raw_with_usage(system_prompt, user_prompt, frames, audio_path)
+            .await?;
+        Ok(text)
+    }
+
+    pub async fn generate_metadata_with_usage(
+        &self,
+        req: AiGenerateRequest,
+    ) -> Result<(AiGenerateResponse, AiUsageMetrics), AppError> {
+        let user_prompt = build_user_prompt(&req);
+        let (raw, usage) = self
+            .call_raw_with_usage(
+                &req.system_prompt,
+                &user_prompt,
+                &req.frame_paths,
+                req.audio_path.as_deref(),
+            )
+            .await?;
+        let parsed = parse_ai_response(&raw, req.frame_paths.len())?;
+        Ok((parsed, usage))
     }
 
     /// Queries the provider API for models available to the configured API key / base URL.

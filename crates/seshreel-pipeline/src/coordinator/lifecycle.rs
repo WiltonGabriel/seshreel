@@ -92,90 +92,145 @@ impl SessionCoordinator {
             }
         })
     }
+}
 
+/// Pure decision helper determining whether the OBS watchdog should trigger an external stop.
+pub(crate) fn should_trigger_external_stop(
+    is_splitting: bool,
+    secs_since_start: i64,
+    secs_since_split: Option<i64>,
+    consecutive_inactive: u8,
+) -> bool {
+    if is_splitting || secs_since_start < 8 {
+        return false;
+    }
+    if secs_since_split.is_some_and(|s| s < 10) {
+        return false;
+    }
+    consecutive_inactive >= 2
+}
+
+impl SessionCoordinator {
     /// Watches OBS during active recording sessions so manual stops or unexpected OBS
     /// crashes/closures are handled immediately with partial-video recovery and notification.
     pub fn spawn_obs_watchdog_loop(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
-        tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(Duration::from_secs(4));
-            loop {
-                ticker.tick().await;
-                if self.is_splitting.load(Ordering::Acquire) {
-                    continue;
-                }
-                let snapshot = {
-                    let guard = self.active.lock().await;
-                    guard.as_ref().map(|a| {
-                        (
-                            a.session_id.clone(),
-                            a.game_id,
-                            a.game_name.clone(),
-                            a.started_at,
-                        )
-                    })
-                };
-                let Some((_sid, game_id, game_name, started_at)) = snapshot else {
-                    continue;
-                };
-                // Give OBS a brief grace period right after StartRecord before probing status.
-                if (Utc::now() - started_at).num_seconds() < 6 {
-                    continue;
-                }
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(4));
+        let mut consecutive_inactive: u8 = 0;
+        loop {
+            ticker.tick().await;
+            if self.is_splitting.load(Ordering::Acquire) {
+                consecutive_inactive = 0;
+                continue;
+            }
+            let snapshot = {
+                let guard = self.active.lock().await;
+                guard.as_ref().map(|a| {
+                    (
+                        a.session_id.clone(),
+                        a.game_id,
+                        a.game_name.clone(),
+                        a.started_at,
+                    )
+                })
+            };
+            let Some((_sid, game_id, game_name, started_at)) = snapshot else {
+                consecutive_inactive = 0;
+                continue;
+            };
+            let secs_since_start = (Utc::now() - started_at).num_seconds();
+            let secs_since_split = self
+                .last_split_finished_at
+                .lock()
+                .await
+                .map(|t| (Utc::now() - t).num_seconds());
+            if secs_since_start < 8 || secs_since_split.is_some_and(|s| s < 10) {
+                consecutive_inactive = 0;
+                continue;
+            }
 
-                let check = {
-                    let guard = self.obs_client.lock().await;
-                    match guard.as_ref() {
-                        Some(client) => client.is_recording().await,
-                        None => continue,
+            let check = {
+                let guard = self.obs_client.lock().await;
+                match guard.as_ref() {
+                    Some(client) => client.is_recording().await,
+                    None => {
+                        consecutive_inactive = 0;
+                        continue;
                     }
-                };
+                }
+            };
 
-                let cfg = self.db.settings().load_config().unwrap_or_default();
-                match check {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        tracing::warn!(
-                            module = "obs",
-                            error_code = "obs_stopped_externally",
-                            "OBS parou a gravação de '{}' manualmente — finalizando e salvando o vídeo gravado até agora.",
-                            game_name
-                        );
-                        notify_event(
-                            &cfg.notifications,
-                            self.secrets.as_ref(),
-                            "SeshReel — Gravação parada no OBS",
-                            &format!(
-                                "A gravação de '{game_name}' foi parada manualmente no OBS. Recuperando e salvando o vídeo gravado até agora."
-                            ),
-                            false,
-                        )
-                        .await;
-                        let _ = self.stop_session_for_game(Some(game_id), None).await;
+            // Re-check split state after awaiting OBS to avoid acting on a stale tick.
+            let is_splitting_now = self.is_splitting.load(Ordering::Acquire);
+            let secs_since_split_now = self
+                .last_split_finished_at
+                .lock()
+                .await
+                .map(|t| (Utc::now() - t).num_seconds());
+            if is_splitting_now || secs_since_split_now.is_some_and(|s| s < 10) {
+                consecutive_inactive = 0;
+                continue;
+            }
+
+            let cfg = self.db.settings().load_config().unwrap_or_default();
+            match check {
+                Ok(true) => {
+                    consecutive_inactive = 0;
+                }
+                Ok(false) => {
+                    consecutive_inactive = consecutive_inactive.saturating_add(1);
+                    if !should_trigger_external_stop(
+                        is_splitting_now,
+                        secs_since_start,
+                        secs_since_split_now,
+                        consecutive_inactive,
+                    ) {
+                        continue;
                     }
-                    Err(e) => {
-                        tracing::error!(
-                            module = "obs",
-                            error_code = "obs_closed_unexpectedly",
-                            "OBS foi fechado ou desconectou durante a gravação de '{}' ({}) — tentando recuperar o arquivo gravado.",
-                            game_name,
-                            e.root_cause
-                        );
-                        notify_event(
-                            &cfg.notifications,
-                            self.secrets.as_ref(),
-                            "SeshReel — OBS fechado durante gravação",
-                            &format!(
-                                "O OBS fechou ou desconectou enquanto gravava '{game_name}'. Tentando recuperar o vídeo gravado até o momento."
-                            ),
-                            true,
-                        )
-                        .await;
-                        let _ = self.stop_session_for_game(Some(game_id), None).await;
-                    }
+                    consecutive_inactive = 0;
+                    tracing::warn!(
+                        module = "obs",
+                        error_code = "obs_stopped_externally",
+                        "OBS parou a gravação de '{}' manualmente — finalizando e salvando o vídeo gravado até agora.",
+                        game_name
+                    );
+                    notify_event(
+                        &cfg.notifications,
+                        self.secrets.as_ref(),
+                        "SeshReel — Gravação parada no OBS",
+                        &format!(
+                            "A gravação de '{game_name}' foi parada manualmente no OBS. Recuperando e salvando o vídeo gravado até agora."
+                        ),
+                        false,
+                    )
+                    .await;
+                    let _ = self.stop_session_for_game(Some(game_id), None).await;
+                }
+                Err(e) => {
+                    consecutive_inactive = 0;
+                    tracing::error!(
+                        module = "obs",
+                        error_code = "obs_closed_unexpectedly",
+                        "OBS foi fechado ou desconectou durante a gravação de '{}' ({}) — tentando recuperar o arquivo gravado.",
+                        game_name,
+                        e.root_cause
+                    );
+                    notify_event(
+                        &cfg.notifications,
+                        self.secrets.as_ref(),
+                        "SeshReel — OBS fechado durante gravação",
+                        &format!(
+                            "O OBS fechou ou desconectou enquanto gravava '{game_name}'. Tentando recuperar o vídeo gravado até o momento."
+                        ),
+                        true,
+                    )
+                    .await;
+                    let _ = self.stop_session_for_game(Some(game_id), None).await;
                 }
             }
-        })
-    }
+        }
+    })
+}
 }
 
 #[cfg(test)]
@@ -262,5 +317,15 @@ mod tests {
                 make_episode(EpisodeState::Failed, None),
             ]
         ));
+    }
+
+    #[test]
+    fn watchdog_ignores_splits_and_requires_two_inactive_ticks() {
+        assert!(!should_trigger_external_stop(true, 100, Some(20), 3));
+        assert!(!should_trigger_external_stop(false, 4, None, 3));
+        assert!(!should_trigger_external_stop(false, 100, Some(5), 3));
+        assert!(!should_trigger_external_stop(false, 100, Some(12), 1));
+        assert!(should_trigger_external_stop(false, 100, Some(12), 2));
+        assert!(should_trigger_external_stop(false, 100, None, 2));
     }
 }

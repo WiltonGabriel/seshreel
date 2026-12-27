@@ -1,5 +1,6 @@
 use super::prepare::PreparedMedia;
-use seshreel_ai::{build_provider, generate_ai_thumbnail, generate_with_retry};
+use super::record_ai_outcome;
+use seshreel_ai::{generate_ai_thumbnail_with_usage, generate_with_retry_usage};
 use seshreel_core::{
     AiGenerateRequest, AiGenerateResponse, AppConfig, AppError, Episode,
     EpisodeProcessingOverrides, EpisodeState, Game, ThumbnailStyle,
@@ -26,7 +27,6 @@ pub(crate) async fn generate_metadata_and_thumbnail(
             .episodes()
             .update_state(episode_id, EpisodeState::Processing, Some("ai_generating"));
 
-        let provider = build_provider(&cfg.ai, api_key.map(ToString::to_string));
         let recent_memory = db
             .episodes()
             .last_completed_memory(game.id, cfg.ai.memory_episodes_count as usize)
@@ -50,7 +50,16 @@ pub(crate) async fn generate_metadata_and_thumbnail(
             is_short: prepared.is_short,
         };
 
-        let mut resp = generate_with_retry(provider.as_ref(), req, 2).await?;
+        let (mut resp, usage, provider_name) =
+            match generate_with_retry_usage(&cfg.ai, api_key.map(ToString::to_string), req, 2).await
+            {
+                Ok(ok) => ok,
+                Err(e) => {
+                    record_ai_outcome(db, cfg, episode_id, "metadata", None, Some(&e));
+                    return Err(e);
+                }
+            };
+        record_ai_outcome(db, cfg, episode_id, "metadata", Some(&usage), None);
         if let Some(custom_title) = overrides
             .custom_title
             .as_deref()
@@ -59,7 +68,7 @@ pub(crate) async fn generate_metadata_and_thumbnail(
         {
             resp.title = custom_title.to_string();
         }
-        (resp, provider.name().to_string())
+        (resp, provider_name)
     } else {
         let custom_title = overrides
             .custom_title
@@ -124,7 +133,7 @@ pub(crate) async fn generate_metadata_and_thumbnail(
     {
         std::fs::copy(custom_thumb, &thumb_out).is_ok()
     } else if effective_thumb_style == ThumbnailStyle::AiGenerated && use_ai {
-        match generate_ai_thumbnail(
+        match generate_ai_thumbnail_with_usage(
             &cfg.ai,
             &cfg.thumbnail,
             api_key,
@@ -135,8 +144,12 @@ pub(crate) async fn generate_metadata_and_thumbnail(
         )
         .await
         {
-            Ok(()) => true,
+            Ok(usage) => {
+                record_ai_outcome(db, cfg, episode_id, "thumbnail", Some(&usage), None);
+                true
+            }
             Err(e) => {
+                record_ai_outcome(db, cfg, episode_id, "thumbnail", None, Some(&e));
                 tracing::warn!(
                     module = "ai",
                     episode_id = %episode_id,

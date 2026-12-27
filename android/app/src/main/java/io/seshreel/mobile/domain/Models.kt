@@ -73,6 +73,7 @@ enum class VideoFormatOverride(val storageKey: String, val labelPt: String) {
 enum class EpisodeState(val storageKey: String, val labelPt: String) {
     Queued("queued", "Na fila"),
     Processing("processing", "Processando"),
+    Paused("paused", "Pausado"),
     AwaitingReview("awaiting_review", "Revisão"),
     Uploading("uploading", "Enviando"),
     Done("done", "Concluído"),
@@ -183,11 +184,31 @@ data class QuotaEntry(
     val createdAt: Long
 )
 
+data class AiUsageMetrics(
+    val inputTokens: Long = 0L,
+    val outputTokens: Long = 0L,
+    val totalTokens: Long = 0L
+)
+
+data class AiQuotaSummary(
+    val date: String,
+    val activeModel: String,
+    val requestsToday: Int,
+    val inputTokensToday: Long,
+    val outputTokensToday: Long,
+    val totalTokensToday: Long,
+    val totalTokensAllTime: Long,
+    val quotaExhausted: Boolean,
+    val quotaErrorsToday: Int,
+    val lastQuotaError: String? = null
+)
+
 data class QuotaSummary(
     val date: String,
     val usedUnits: Int,
     val dailyLimit: Int,
-    val entries: List<QuotaEntry>
+    val entries: List<QuotaEntry>,
+    val ai: AiQuotaSummary? = null
 )
 
 data class LogEvent(
@@ -225,5 +246,7 @@ data class AiEditSegment(
 
 data class AiEditPlan(
     val keepSegments: List<AiEditSegment> = emptyList(),
-    val notes: String = ""
+    val notes: String = "",
+    val skipRecommended: Boolean = false,
+    val skipReason: String? = null
 )

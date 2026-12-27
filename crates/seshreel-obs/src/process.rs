@@ -19,13 +19,20 @@ impl ObsProcessManager {
 
         let mut cmd = Command::new(bin);
         let mut has_collection_arg = false;
+        let mut has_missing_files_flag = false;
         for arg in &config.launch_args {
             if !arg.trim().is_empty() {
                 if arg == "--collection" || arg.starts_with("--collection=") {
                     has_collection_arg = true;
                 }
+                if arg == "--disable-missing-files-check" {
+                    has_missing_files_flag = true;
+                }
                 cmd.arg(arg);
             }
+        }
+        if !has_missing_files_flag {
+            cmd.arg("--disable-missing-files-check");
         }
         if config.use_isolated_collection && !has_collection_arg {
             let col_name = config
@@ -56,6 +63,7 @@ impl ObsProcessManager {
         if !config.auto_launch {
             return Ok(false);
         }
+        clear_stale_obs_sentinels();
         let mut cmd = Self::build_command(config);
         let child = cmd.spawn().map_err(|e| {
             AppError::obs(
@@ -113,6 +121,7 @@ impl ObsProcessManager {
 
         let _ = child.kill();
         let _ = child.wait();
+        clear_stale_obs_sentinels();
     }
 
     pub async fn stop_if_launched_by_us_async(&mut self) {
@@ -152,6 +161,7 @@ impl ObsProcessManager {
 
         let _ = child.kill();
         let _ = child.wait();
+        clear_stale_obs_sentinels();
     }
 }
 
@@ -256,6 +266,48 @@ fn obs_config_root() -> Option<std::path::PathBuf> {
             .or_else(|| home.map(|h| h.join(".config")))
             .map(|c| c.join("obs-studio"))
     }
+}
+
+fn obs_sentinel_dir() -> Option<std::path::PathBuf> {
+    obs_config_root().map(|c| c.join(".sentinel"))
+}
+
+fn clear_stale_obs_sentinels_in(dir: &std::path::Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_run_file = path.is_file()
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("run_"));
+        if is_run_file && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Removes stale OBS `.sentinel/run_*` files when no OBS process is running, preventing
+/// automated launches from blocking indefinitely on the Safe Mode modal dialog.
+pub fn clear_stale_obs_sentinels() -> usize {
+    if is_obs_process_running() {
+        return 0;
+    }
+    let Some(dir) = obs_sentinel_dir() else {
+        return 0;
+    };
+    let removed = clear_stale_obs_sentinels_in(&dir);
+    if removed > 0 {
+        tracing::info!(
+            module = "obs",
+            "Removido(s) {removed} arquivo(s) .sentinel antigo(s) do OBS para evitar bloqueio no diálogo de Modo de Segurança."
+        );
+    }
+    removed
 }
 
 pub fn obs_scenes_dir() -> Option<std::path::PathBuf> {
@@ -437,12 +489,56 @@ mod tests {
         let cfg = ObsConfig {
             executable_path: Some("obs".into()),
             launch_args: vec!["--minimize-to-tray".into()],
+            use_isolated_collection: false,
             ..ObsConfig::default()
         };
         let cmd = ObsProcessManager::build_command(&cfg);
         assert_eq!(cmd.get_program(), "obs");
         let args: Vec<_> = cmd.get_args().collect();
-        assert_eq!(args, vec!["--minimize-to-tray"]);
+        assert_eq!(args, vec!["--minimize-to-tray", "--disable-missing-files-check"]);
+
+        let cfg_with_flag = ObsConfig {
+            executable_path: Some("obs".into()),
+            launch_args: vec![
+                "--minimize-to-tray".into(),
+                "--disable-missing-files-check".into(),
+            ],
+            use_isolated_collection: false,
+            ..ObsConfig::default()
+        };
+        let cmd2 = ObsProcessManager::build_command(&cfg_with_flag);
+        let args2: Vec<_> = cmd2.get_args().collect();
+        assert_eq!(
+            args2,
+            vec!["--minimize-to-tray", "--disable-missing-files-check"]
+        );
+    }
+
+    #[test]
+    fn clears_only_run_sentinel_files() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "seshreel-sentinel-test-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run1 = dir.join("run_1");
+        let run2 = dir.join("run_2");
+        let keep = dir.join("keep.txt");
+        std::fs::write(&run1, b"").unwrap();
+        std::fs::write(&run2, b"").unwrap();
+        std::fs::write(&keep, b"stay").unwrap();
+
+        let removed = clear_stale_obs_sentinels_in(&dir);
+        assert_eq!(removed, 2);
+        assert!(!run1.exists());
+        assert!(!run2.exists());
+        assert!(keep.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

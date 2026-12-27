@@ -11,7 +11,7 @@ pub use episode::{
 };
 pub use game::{AppKind, Game, GameInput};
 pub use log_event::{LogEvent, LogFilter, LogLevel};
-pub use quota::DailyQuotaSummary;
+pub use quota::{AiProviderUsageBreakdown, AiQuotaSummary, DailyQuotaSummary};
 pub use session::{Segment, SegmentStatus, Session, SessionState, TriggerMode};
 pub use system::{
     AppStorageStatus, DiskStatus, EpisodeLiveProgress, LiveRecordingStatus, RecoverableRecording,

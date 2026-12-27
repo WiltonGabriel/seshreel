@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { AlertTriangle, CheckCircle2, Clock, CloudUpload, Film, FolderSearch, PauseCircle, Play, Sparkles, X } from 'lucide-svelte';
+  import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, Clock, CloudUpload, Copy, ExternalLink, Film, FolderOpen, FolderSearch, Pause, PauseCircle, Play, Sparkles, X } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import { api, formatTimer } from '../lib/api';
   import type { TranslationDict } from '../lib/i18n';
@@ -25,6 +25,7 @@
     games: Game[];
     config: AppConfig;
     items: Episode[];
+    completedToday?: Episode[];
     progressMap?: Record<string, EpisodeLiveProgress>;
     smartPause?: SmartPauseStatus | null;
     t: TranslationDict;
@@ -40,6 +41,7 @@
     onTogglePause: (id: string) => Promise<void>;
     onDiscard: (id: string, deleteFile: boolean) => Promise<void>;
     onOpenSource: (id: string) => Promise<void>;
+    onOpenEdited: (id: string) => Promise<void>;
     onOpenGames: () => void;
     onImported: () => void;
   }
@@ -50,6 +52,7 @@
     games,
     config,
     items,
+    completedToday = [],
     progressMap = {},
     smartPause = null,
     t,
@@ -65,12 +68,46 @@
     onTogglePause,
     onDiscard,
     onOpenSource,
+    onOpenEdited,
     onOpenGames,
     onImported
   }: Props = $props();
 
   let preEditPresets = $state<Record<string, string>>({});
   let preEditContexts = $state<Record<string, string>>({});
+  let completedOpen = $state(true);
+  let copiedCompletedId = $state<string | null>(null);
+  let pausingId = $state<string | null>(null);
+
+  function isEpisodePaused(ep: Episode): boolean {
+    return ep.substate === 'paused_user' || Boolean(progressMap[ep.id]?.paused_by_user);
+  }
+
+  async function handleTogglePause(id: string) {
+    if (pausingId === id) return;
+    pausingId = id;
+    try {
+      await onTogglePause(id);
+    } finally {
+      pausingId = null;
+    }
+  }
+
+  function formatCompletedTime(iso: string | null): string {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  async function copyCompletedLink(ep: Episode) {
+    if (!ep.youtube_video_id) return;
+    await navigator.clipboard?.writeText(`https://youtu.be/${ep.youtube_video_id}`);
+    copiedCompletedId = ep.id;
+    setTimeout(() => {
+      if (copiedCompletedId === ep.id) copiedCompletedId = null;
+    }, 1800);
+  }
 
   const enabledAppsCount = $derived(games.filter((g) => g.enabled).length);
   const recordingEnabled = $derived(
@@ -237,6 +274,15 @@
     }
   }
 
+  function hasEditedPreview(ep: Episode): boolean {
+    return (
+      ep.substate === 'awaiting_review' ||
+      ep.substate === 'publishing' ||
+      ep.state === 'uploading' ||
+      Boolean(ep.final_file_path)
+    );
+  }
+
   function stateLabel(ep: Episode): string {
     if (ep.substate === 'queued') return 'Na fila';
     if (ep.substate === 'awaiting_edit_confirm') return 'Aguardando confirmação';
@@ -247,6 +293,7 @@
     if (ep.substate === 'publishing') return 'Publicando';
     if (ep.substate === 'awaiting_review') return 'Revisão';
     if (ep.substate === 'paused_quota') return 'Cota YouTube';
+    if (ep.substate === 'paused_user') return t.queue.pausedByUser;
     if (ep.substate === 'editing') return 'Editando';
     if (ep.substate === 'subtitling') return 'Legendas';
     if (ep.substate === 'probing') return 'Analisando';
@@ -469,6 +516,27 @@
                   {/if}
                   {stateLabel(ep)}
                 </span>
+                {#if (ep.state === 'processing' || ep.state === 'uploading') && ep.substate !== 'awaiting_review'}
+                  <button
+                    type="button"
+                    disabled={pausingId === ep.id}
+                    title={isEpisodePaused(ep) ? t.queue.resumeAction : t.queue.pauseAction}
+                    aria-label={isEpisodePaused(ep) ? t.queue.resumeAction : t.queue.pauseAction}
+                    onclick={() => void handleTogglePause(ep.id)}
+                    class="sr-spring sr-font-display flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold disabled:opacity-60"
+                    style={isEpisodePaused(ep)
+                      ? 'background: var(--sr-accent-soft); color: var(--sr-accent);'
+                      : 'background: var(--sr-surface-high); color: var(--sr-text);'}
+                  >
+                    {#if isEpisodePaused(ep)}
+                      <Play size={12} />
+                      <span>{t.queue.resumeAction}</span>
+                    {:else}
+                      <Pause size={12} />
+                      <span>{t.queue.pauseAction}</span>
+                    {/if}
+                  </button>
+                {/if}
                 <button
                   type="button"
                   title={t.queue.cancelAction}
@@ -490,6 +558,31 @@
                 </button>
               </div>
             </div>
+
+            {#if !ep.local_file_deleted}
+              <div class="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onclick={() => void onOpenSource(ep.id)}
+                  class="sr-spring sr-font-display flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold"
+                  style="background: var(--sr-surface-high); color: var(--sr-text)"
+                >
+                  <Film size={12} />
+                  <span>Ver vídeo bruto</span>
+                </button>
+                {#if hasEditedPreview(ep)}
+                  <button
+                    type="button"
+                    onclick={() => void onOpenEdited(ep.id)}
+                    class="sr-spring sr-font-display flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold"
+                    style="background: var(--sr-accent-soft); color: var(--sr-accent)"
+                  >
+                    <Play size={12} />
+                    <span>Ver vídeo editado</span>
+                  </button>
+                {/if}
+              </div>
+            {/if}
 
             {#if ep.substate === 'waiting_edit' || ep.substate === 'awaiting_edit_confirm'}
               <div
@@ -550,25 +643,18 @@
                     style="background: var(--sr-accent)"
                   >
                     <Play size={12} />
-                    Iniciar agora
+                    {ep.substate === 'awaiting_edit_confirm' ? 'Iniciar edição' : 'Iniciar agora'}
                   </button>
-                  <button
-                    type="button"
-                    onclick={() => void onOpenSource(ep.id)}
-                    class="sr-spring sr-font-display flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold"
-                    style="background: var(--sr-surface-high); color: var(--sr-text)"
-                  >
-                    <Film size={12} />
-                    Ver vídeo bruto
-                  </button>
-                  <button
-                    type="button"
-                    onclick={() => void onSnooze(ep.id, 60)}
-                    class="sr-spring sr-font-display cursor-pointer rounded-full px-3 py-1.5 text-xs font-semibold"
-                    style="background: var(--sr-surface-high); color: var(--sr-text)"
-                  >
-                    +1 min
-                  </button>
+                  {#if ep.substate === 'waiting_edit'}
+                    <button
+                      type="button"
+                      onclick={() => void onSnooze(ep.id, 60)}
+                      class="sr-spring sr-font-display cursor-pointer rounded-full px-3 py-1.5 text-xs font-semibold"
+                      style="background: var(--sr-surface-high); color: var(--sr-text)"
+                    >
+                      +1 min
+                    </button>
+                  {/if}
                 </div>
               </div>
             {:else if progressMap[ep.id] && (ep.state === 'processing' || ep.state === 'uploading')}
@@ -577,7 +663,6 @@
                 progress={progressMap[ep.id]}
                 {onTogglePause}
                 {onSkipEdit}
-                {onOpenSource}
               />
             {:else if ep.state === 'uploading' && ep.file_size_bytes > 0}
               <div class="mt-4 flex flex-col gap-1.5">
@@ -617,10 +702,15 @@
                     type="button"
                     disabled={approvingId === ep.id}
                     onclick={() => void handleApprove(ep)}
-                    class="sr-spring sr-font-display cursor-pointer rounded-full px-4 py-1.5 text-xs font-semibold text-white"
+                    class="sr-spring sr-font-display flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold text-white"
                     style="background: var(--sr-accent)"
                   >
-                    {approvingId === ep.id ? 'Publicando…' : 'Publicar'}
+                    <CloudUpload size={12} />
+                    {approvingId === ep.id
+                      ? 'Enviando…'
+                      : ep.destination === 'youtube'
+                        ? 'Enviar para o YouTube'
+                        : 'Salvar vídeo'}
                   </button>
                 </div>
               </div>
@@ -656,6 +746,155 @@
           </article>
         {/each}
       </div>
+    {/if}
+  </div>
+
+  <!-- Completed today (auto-clears next day) -->
+  <div class="flex flex-col gap-3">
+    <button
+      type="button"
+      onclick={() => (completedOpen = !completedOpen)}
+      class="flex w-full cursor-pointer flex-wrap items-center justify-between gap-2 px-1 text-left"
+      aria-expanded={completedOpen}
+    >
+      <div class="flex items-center gap-2.5">
+        <CheckCircle2 size={15} style="color: var(--sr-success)" />
+        <h2 class="sr-font-display text-sm font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
+          {t.queue.completedToday}
+        </h2>
+        <span
+          class="sr-font-mono rounded-full px-2 py-0.5 text-[11px] font-semibold"
+          style="background: var(--sr-surface-high); color: var(--sr-text-muted)"
+        >
+          {completedToday.length}
+        </span>
+      </div>
+      <div class="flex items-center gap-2 text-[11px]" style="color: var(--sr-text-muted)">
+        <span class="hidden sm:inline">{t.queue.completedTodayHint}</span>
+        {#if completedOpen}
+          <ChevronUp size={15} />
+        {:else}
+          <ChevronDown size={15} />
+        {/if}
+      </div>
+    </button>
+
+    {#if completedOpen}
+      {#if completedToday.length === 0}
+        <div
+          class="rounded-2xl px-5 py-4 text-xs"
+          style="background: var(--sr-surface-low); border: 1px solid var(--sr-border); color: var(--sr-text-muted)"
+        >
+          {t.queue.completedTodayEmpty}
+        </div>
+      {:else}
+        <div class="grid gap-3 md:grid-cols-2">
+          {#each completedToday as ep (ep.id)}
+            <article class="sr-card flex flex-col justify-between gap-3 rounded-2xl p-4">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <span class="sr-font-display truncate text-sm font-semibold">
+                      {ep.title ?? ep.game_name ?? 'Episódio'}
+                    </span>
+                    <span
+                      class="sr-font-mono shrink-0 rounded-full px-2 py-0.5 text-[10px]"
+                      style="background: var(--sr-surface-high); color: var(--sr-text-muted)"
+                    >
+                      #{String(ep.episode_number).padStart(2, '0')}
+                    </span>
+                  </div>
+                  <div class="mt-1 flex flex-wrap items-center gap-2 text-[11px]" style="color: var(--sr-text-muted)">
+                    <span
+                      class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                      style={ep.destination === 'youtube'
+                        ? 'background: var(--sr-accent-soft); color: var(--sr-accent);'
+                        : 'background: var(--sr-surface-high); color: var(--sr-text-muted);'}
+                    >
+                      {ep.destination === 'youtube' ? 'YouTube' : 'Local'}
+                    </span>
+                    {#if ep.completed_at}
+                      <span class="sr-font-mono">{formatCompletedTime(ep.completed_at)}</span>
+                    {/if}
+                    {#if ep.duration_secs > 0}
+                      <span>·</span>
+                      <span class="sr-font-mono">{formatTimer(ep.duration_secs)}</span>
+                    {/if}
+                  </div>
+                </div>
+                <span
+                  class="sr-font-display flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold"
+                  style="background: var(--sr-success-soft); color: var(--sr-success)"
+                >
+                  <CheckCircle2 size={11} />
+                  {t.queue.done}
+                </span>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-end gap-1.5">
+                {#if !ep.local_file_deleted}
+                  <button
+                    type="button"
+                    onclick={() => void api.openEpisodeFile(ep.id, 'final')}
+                    class="sr-spring sr-font-display flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                    style="background: var(--sr-surface-high); color: var(--sr-text)"
+                  >
+                    <Play size={11} />
+                    <span>Ver vídeo</span>
+                  </button>
+                  {#if ep.final_file_path && ep.final_file_path !== ep.source_file_path}
+                    <button
+                      type="button"
+                      onclick={() => void api.openEpisodeFile(ep.id, 'source')}
+                      class="sr-spring sr-font-display flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                      style="background: var(--sr-surface-high); color: var(--sr-text-muted)"
+                    >
+                      <Film size={11} />
+                      <span>Bruto</span>
+                    </button>
+                  {/if}
+                  <button
+                    type="button"
+                    onclick={() => void api.openEpisodeFile(ep.id, 'folder')}
+                    class="sr-spring flex h-7 w-7 cursor-pointer items-center justify-center rounded-full"
+                    style="background: var(--sr-surface-high); color: var(--sr-text-muted)"
+                    aria-label="Abrir pasta"
+                    title="Abrir pasta"
+                  >
+                    <FolderOpen size={12} />
+                  </button>
+                {/if}
+                {#if ep.youtube_video_id}
+                  <button
+                    type="button"
+                    onclick={() => void copyCompletedLink(ep)}
+                    class="sr-spring sr-font-display flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold"
+                    style="background: var(--sr-surface-high); color: var(--sr-text)"
+                  >
+                    {#if copiedCompletedId === ep.id}
+                      <Check size={11} style="color: var(--sr-success)" />
+                      <span>Copiado</span>
+                    {:else}
+                      <Copy size={11} />
+                      <span>Copiar link</span>
+                    {/if}
+                  </button>
+                  <a
+                    href={`https://youtu.be/${ep.youtube_video_id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Abrir no YouTube"
+                    class="sr-spring flex h-7 w-7 items-center justify-center rounded-full"
+                    style="background: var(--sr-surface-high); color: var(--sr-text-muted)"
+                  >
+                    <ExternalLink size={12} />
+                  </a>
+                {/if}
+              </div>
+            </article>
+          {/each}
+        </div>
+      {/if}
     {/if}
   </div>
 

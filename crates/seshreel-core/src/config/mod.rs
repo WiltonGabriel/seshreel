@@ -89,11 +89,20 @@ mod tests {
         assert!(cfg.ui.launch_at_login);
         assert!(!cfg.ui.auto_exit_after_session);
         assert!(cfg.rules.recording_enabled);
-        assert_eq!(cfg.rules.disk_guard_min_gb, 10);
+        assert_eq!(cfg.rules.disk_guard_min_gb, 15);
+        assert_eq!(cfg.rules.max_app_storage_gb, 100);
+        assert_eq!(
+            cfg.rules.max_app_storage_action,
+            StorageLimitAction::CleanupUploaded
+        );
+        assert_eq!(cfg.rules.retention_days_after_upload, 14);
         assert_eq!(cfg.rules.split_interval_mins, 60);
         assert_eq!(cfg.rules.start_delay_secs, 10);
         assert_eq!(cfg.destination.mode, DestinationMode::Local);
         assert_eq!(cfg.ai.frame_count, 12);
+        assert_eq!(cfg.editing.preset, EditingPreset::Basic);
+        assert!(cfg.editing.cut_afk_freeze);
+        assert_eq!(cfg.editing.afk_min_secs, 60);
     }
 
     #[test]

@@ -2,13 +2,17 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use reqwest::Client;
 use serde_json::{Value, json};
-use seshreel_core::{AiConfig, AppError, ErrorModule, ThumbnailConfig};
+use seshreel_core::{AiConfig, AiUsageMetrics, AppError, ErrorModule, ThumbnailConfig};
 use std::path::Path;
 use std::time::Duration;
 
+fn estimate_tokens(text: &str) -> u64 {
+    (text.chars().count() as u64).div_ceil(4)
+}
+
 /// Generates a custom thumbnail image via Gemini native image generation (`responseModalities: ["IMAGE", "TEXT"]`).
-/// Returns an actionable error when the API key or image model is unavailable so callers can fall back locally.
-pub async fn generate_ai_thumbnail(
+/// Returns token usage metrics alongside success so callers can track API consumption.
+pub async fn generate_ai_thumbnail_with_usage(
     ai_cfg: &AiConfig,
     thumb_cfg: &ThumbnailConfig,
     api_key: Option<&str>,
@@ -16,7 +20,7 @@ pub async fn generate_ai_thumbnail(
     title: &str,
     headline: &str,
     output_path: &Path,
-) -> Result<(), AppError> {
+) -> Result<AiUsageMetrics, AppError> {
     let key = api_key.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
         AppError::new(
             ErrorModule::Ai,
@@ -153,5 +157,53 @@ pub async fn generate_ai_thumbnail(
         )
     })?;
 
+    let usage = if let Some(meta) = json.get("usageMetadata") {
+        let input_tokens = meta["promptTokenCount"].as_u64().unwrap_or(0);
+        let output_tokens = meta["candidatesTokenCount"]
+            .as_u64()
+            .unwrap_or(0)
+            .saturating_add(meta["thoughtsTokenCount"].as_u64().unwrap_or(0));
+        let total_tokens = meta["totalTokenCount"]
+            .as_u64()
+            .unwrap_or_else(|| input_tokens.saturating_add(output_tokens));
+        AiUsageMetrics {
+            input_tokens,
+            output_tokens,
+            total_tokens,
+            is_estimated: false,
+        }
+    } else {
+        let input_tokens = estimate_tokens(&prompt);
+        AiUsageMetrics {
+            input_tokens,
+            output_tokens: 0,
+            total_tokens: input_tokens,
+            is_estimated: true,
+        }
+    };
+
+    Ok(usage)
+}
+
+/// Generates a custom thumbnail image via Gemini native image generation (`responseModalities: ["IMAGE", "TEXT"]`).
+pub async fn generate_ai_thumbnail(
+    ai_cfg: &AiConfig,
+    thumb_cfg: &ThumbnailConfig,
+    api_key: Option<&str>,
+    reference_frame: &Path,
+    title: &str,
+    headline: &str,
+    output_path: &Path,
+) -> Result<(), AppError> {
+    let _ = generate_ai_thumbnail_with_usage(
+        ai_cfg,
+        thumb_cfg,
+        api_key,
+        reference_frame,
+        title,
+        headline,
+        output_path,
+    )
+    .await?;
     Ok(())
 }

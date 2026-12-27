@@ -95,6 +95,61 @@ fun QuotaScreen(
         }
 
         item {
+            val ai = quota.ai
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = scheme.surface),
+                border = BorderStroke(1.dp, scheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "IA & Tokens (Gemini)",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            if (ai?.quotaExhausted == true) "Cota esgotada" else "Disponível",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (ai?.quotaExhausted == true) SrColors.Error else SrColors.Success
+                        )
+                    }
+                    Text(
+                        "${ai?.totalTokensToday ?: 0L} tokens hoje",
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Modelo: ${ai?.activeModel ?: "gemini-2.5-flash"} · Chamadas hoje: ${ai?.requestsToday ?: 0}",
+                        fontSize = 12.sp,
+                        color = scheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Entrada: ${ai?.inputTokensToday ?: 0L} · Saída: ${ai?.outputTokensToday ?: 0L} · Histórico: ${ai?.totalTokensAllTime ?: 0L}",
+                        fontSize = 11.sp,
+                        color = scheme.onSurfaceVariant
+                    )
+                    if (!ai?.lastQuotaError.isNullOrBlank()) {
+                        Text(
+                            "Limite atingido hoje: ${ai?.lastQuotaError}",
+                            fontSize = 11.sp,
+                            color = SrColors.Error
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
             Card(
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = scheme.surface),

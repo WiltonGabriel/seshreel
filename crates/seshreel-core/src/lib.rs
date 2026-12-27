@@ -17,17 +17,19 @@ pub use config::{
     VideoFormatOverride, YoutubePrivacy,
 };
 pub use domain::{
-    AppKind, AppStorageStatus, DailyQuotaSummary, DiskStatus, Episode, EpisodeLiveProgress,
-    EpisodeMemory, EpisodeProcessingOverrides, EpisodeState, Game, GameInput, ImportVideoOptions,
-    LiveRecordingStatus, LogEvent, LogFilter, LogLevel, RecoverableRecording,
-    RunningProcessCandidate, Segment, SegmentStatus, Session, SessionState, SystemDiagnosticsInfo,
-    TestRecordingResult, TriggerMode, UploadProcessingMode, YoutubeAuthStatus,
+    AiProviderUsageBreakdown, AiQuotaSummary, AppKind, AppStorageStatus, DailyQuotaSummary,
+    DiskStatus, Episode, EpisodeLiveProgress, EpisodeMemory, EpisodeProcessingOverrides,
+    EpisodeState, Game, GameInput, ImportVideoOptions, LiveRecordingStatus, LogEvent, LogFilter,
+    LogLevel, RecoverableRecording, RunningProcessCandidate, Segment, SegmentStatus, Session,
+    SessionState, SystemDiagnosticsInfo, TestRecordingResult, TriggerMode, UploadProcessingMode,
+    YoutubeAuthStatus,
 };
 pub use error::{AppError, ErrorModule, ErrorPayload};
 pub use paths::{AppPaths, default_videos_output_dir};
 pub use slug::slugify;
 pub use traits::{
     AiChapter, AiEditPlan, AiEditPlanRequest, AiEditSegment, AiGenerateRequest,
-    AiGenerateResponse, AiProvider, AiTestResult, AudioDeviceInfo, EpisodeDestination,
-    ObsConnectionInfo, ObsController, ObsEvent, ObsSceneSetupResult, SecretStore,
+    AiGenerateResponse, AiProvider, AiTestResult, AiUsageMetrics, AudioDeviceInfo,
+    EpisodeDestination, ObsConnectionInfo, ObsController, ObsEvent, ObsSceneSetupResult,
+    SecretStore,
 };

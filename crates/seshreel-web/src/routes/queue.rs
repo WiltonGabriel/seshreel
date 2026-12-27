@@ -3,8 +3,19 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use chrono::Utc;
+use chrono::{Local, TimeZone, Utc};
 use serde::Deserialize;
+
+fn start_of_local_today_rfc3339() -> String {
+    let today = Local::now().date_naive();
+    let naive_midnight = today.and_hms_opt(0, 0, 0).expect("valid midnight");
+    Local
+        .from_local_datetime(&naive_midnight)
+        .earliest()
+        .or_else(|| Local.from_local_datetime(&naive_midnight).latest())
+        .map(|dt| dt.with_timezone(&Utc).to_rfc3339())
+        .unwrap_or_else(|| Utc::now().date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc().to_rfc3339())
+}
 
 #[derive(Deserialize)]
 pub struct StartRecordingPayload {
@@ -19,12 +30,19 @@ pub async fn get_queue(State(state): State<WebState>) -> Response {
         Ok(list) => list,
         Err(e) => return app_error_response(e),
     };
+    let since_today = start_of_local_today_rfc3339();
+    let completed_today = state
+        .db
+        .episodes()
+        .list_completed_since(&since_today, 50)
+        .unwrap_or_default();
     (
         StatusCode::OK,
         Json(serde_json::json!({
             "recording": recording,
             "smart_pause": smart_pause,
             "items": items,
+            "completed_today": completed_today,
             "progress": progress
         })),
     )
@@ -251,13 +269,30 @@ pub async fn get_history(State(state): State<WebState>) -> Response {
 
 pub async fn get_quota(State(state): State<WebState>) -> Response {
     let cfg = state.db.settings().load_config().unwrap_or_default();
-    let date = Utc::now().format("%Y-%m-%d").to_string();
+    let date = Local::now().format("%Y-%m-%d").to_string();
+    let (active_provider, active_model) = match cfg.ai.provider {
+        seshreel_core::AiProviderKind::Api => ("api", cfg.ai.api_model.as_str()),
+        seshreel_core::AiProviderKind::Cli => ("cli", cfg.ai.cli_command.as_str()),
+    };
     match state
         .db
         .quota()
         .daily_summary(&date, cfg.destination.youtube_daily_quota_limit)
     {
-        Ok(summary) => (StatusCode::OK, Json(summary)).into_response(),
+        Ok(mut summary) => {
+            summary.ai = state
+                .db
+                .quota()
+                .ai_daily_summary(
+                    &date,
+                    active_provider,
+                    active_model,
+                    cfg.ai.daily_token_limit,
+                    cfg.ai.daily_request_limit,
+                )
+                .ok();
+            (StatusCode::OK, Json(summary)).into_response()
+        }
         Err(e) => app_error_response(e),
     }
 }

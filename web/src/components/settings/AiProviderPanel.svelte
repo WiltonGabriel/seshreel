@@ -305,6 +305,26 @@
           style="background: var(--sr-surface-low); border: 1px solid var(--sr-border); color: var(--sr-text)"
         />
       </label>
+      <label class="grid gap-1.5 text-xs" style="color: var(--sr-text-muted)">
+        <span class="sr-font-display font-semibold">Limite diário de tokens (0 = só monitorar)</span>
+        <input
+          type="number"
+          min="0"
+          bind:value={draft.ai.daily_token_limit}
+          class="sr-font-mono rounded-xl px-3.5 py-2.5 text-sm outline-none"
+          style="background: var(--sr-surface-low); border: 1px solid var(--sr-border); color: var(--sr-text)"
+        />
+      </label>
+      <label class="grid gap-1.5 text-xs" style="color: var(--sr-text-muted)">
+        <span class="sr-font-display font-semibold">Limite diário de chamadas (0 = só monitorar)</span>
+        <input
+          type="number"
+          min="0"
+          bind:value={draft.ai.daily_request_limit}
+          class="sr-font-mono rounded-xl px-3.5 py-2.5 text-sm outline-none"
+          style="background: var(--sr-surface-low); border: 1px solid var(--sr-border); color: var(--sr-text)"
+        />
+      </label>
     </div>
   {/if}
 

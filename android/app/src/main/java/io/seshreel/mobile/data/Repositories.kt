@@ -24,7 +24,11 @@ class AppRepositories(db: LocalDb, vault: SecretVault) {
     private val settingsRepo: SettingsRepository = SettingsRepository(db) { quotaRepo.refreshQuota() }
     private val projectsRepo: ProjectsRepository = ProjectsRepository(db)
     private val episodesRepo: EpisodesRepository = EpisodesRepository(db)
-    private val quotaRepo: QuotaRepository = QuotaRepository(db) { settingsRepo.config.value.youtubeDailyQuotaLimit }
+    private val quotaRepo: QuotaRepository = QuotaRepository(
+        db = db,
+        dailyLimitProvider = { settingsRepo.config.value.youtubeDailyQuotaLimit },
+        activeModelProvider = { settingsRepo.config.value.geminiModel }
+    )
     private val logsRepo: LogsRepository = LogsRepository(db, vault)
 
     val config: StateFlow<AppConfig> = settingsRepo.config
@@ -71,6 +75,25 @@ class AppRepositories(db: LocalDb, vault: SecretVault) {
     // Quota
     fun recordQuota(episodeId: String?, operation: String, units: Int) =
         quotaRepo.recordQuota(episodeId, operation, units)
+    fun recordAiUsage(
+        episodeId: String?,
+        model: String,
+        operation: String,
+        inputTokens: Long,
+        outputTokens: Long,
+        totalTokens: Long,
+        status: String = "ok",
+        errorMessage: String? = null
+    ) = quotaRepo.recordAiUsage(
+        episodeId,
+        model,
+        operation,
+        inputTokens,
+        outputTokens,
+        totalTokens,
+        status,
+        errorMessage
+    )
     fun refreshQuota() = quotaRepo.refreshQuota()
 
     // Logs & diagnostics

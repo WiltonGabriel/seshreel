@@ -1,6 +1,6 @@
 use super::{
     YOUTUBE_PLAYLIST_ITEM_COST, YOUTUBE_THUMB_COST, YOUTUBE_VIDEO_UPLOAD_COST,
-    ensure_not_discarded,
+    ensure_not_discarded, wait_if_user_paused,
 };
 use crate::coordinator::progress::ProcessingRegistry;
 use crate::notifications::notify_event;
@@ -103,6 +103,16 @@ pub(crate) async fn finalize_youtube_publish(
         }
     }
 
+    ensure_not_discarded(db, registry, episode_id).await?;
+    wait_if_user_paused(
+        db,
+        registry,
+        episode_id,
+        EpisodeState::Uploading,
+        "youtube_uploading",
+    )
+    .await?;
+
     let _ = db.episodes().mark_uploading(episode_id, size_bytes);
     let privacy = privacy_override
         .or(game.youtube_privacy_override)
@@ -136,6 +146,7 @@ pub(crate) async fn finalize_youtube_publish(
     }
     let video_id = if let Some(reg) = registry {
         let mut cancel_rx = reg.cancel_receiver(episode_id).await;
+        let pause_rx = reg.pause_receiver(episode_id).await;
         if *cancel_rx.borrow() && reg.is_discarded(episode_id).await {
             return Err(AppError::storage(
                 "episode_discarded",
@@ -144,11 +155,12 @@ pub(crate) async fn finalize_youtube_publish(
             ));
         }
         tokio::select! {
-            res = yt.upload_video_resumable(
+            res = yt.upload_video_resumable_with_pause(
                 &tokens.access_token,
                 video_path,
                 &upload_meta,
                 cfg.rules.upload_bandwidth_limit_mbps,
+                Some(pause_rx),
                 move |uploaded| {
                     let _ = db_prog
                         .episodes()
@@ -323,7 +335,7 @@ pub(crate) async fn finalize_youtube_publish(
         size_bytes,
     );
 
-    if cfg.rules.delete_local_after_upload && cfg.rules.retention_days_after_upload == 0 {
+    if cfg.rules.delete_local_after_upload {
         let _ = std::fs::remove_file(source_path);
         let _ = db.episodes().mark_local_deleted(episode_id);
     }

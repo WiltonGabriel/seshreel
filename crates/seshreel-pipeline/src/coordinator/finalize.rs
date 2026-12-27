@@ -1,9 +1,11 @@
 use super::SessionCoordinator;
 use crate::notifications::notify_event;
-use crate::segments::{SegmentPlan, discover_session_files, plan_session_segments};
+use crate::segments::{
+    SegmentPlan, discover_session_files, is_micro_tail_segment, plan_session_segments,
+};
 use chrono::Utc;
 use seshreel_core::{AppError, ObsController, SessionState};
-use seshreel_media::{concat_segments, probe_video};
+use seshreel_media::{concat_segments, probe_video_with_retry};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -67,8 +69,8 @@ impl SessionCoordinator {
             None
         };
 
-        // Brief wait so OBS flushes remuxed/finalized files before snapshot diff.
-        tokio::time::sleep(Duration::from_millis(800)).await;
+        // Wait so OBS flushes remuxed/finalized files and MP4 headers before snapshot diff + probe.
+        tokio::time::sleep(Duration::from_millis(1000)).await;
 
         let elapsed = (Utc::now() - active.started_at).num_seconds().max(0);
         let cfg = self.db.settings().load_config().unwrap_or_default();
@@ -127,19 +129,38 @@ impl SessionCoordinator {
 
             let mut probed: Vec<(PathBuf, f64)> = Vec::new();
             for path in session_files {
-                let dur = probe_video(&path)
+                let dur = probe_video_with_retry(&path, 8, 400)
                     .await
                     .map(|p| p.duration_secs)
                     .unwrap_or(0.0);
                 probed.push((path, dur));
             }
 
+            // Drop trailing corrupt/empty segments (0s after retries) in multi-segment sessions.
+            while probed.len() >= 2 && probed.last().is_some_and(|(_, d)| *d <= 0.0) {
+                if let Some((bad_path, _)) = probed.pop() {
+                    let _ = std::fs::remove_file(&bad_path);
+                    tracing::warn!(
+                        module = "obs",
+                        session_id = %active.session_id,
+                        "Segmento final vazio/ilegível descartado: {}",
+                        bad_path.display()
+                    );
+                }
+            }
+
+            let min_tail_keep_secs = (cfg.rules.min_session_discard_secs.min(15)) as f64;
             let plans = plan_session_segments(&probed, cfg.rules.short_tail_merge_mins);
             let mut final_paths: Vec<PathBuf> = Vec::new();
             for plan in plans {
                 match plan {
                     SegmentPlan::Single(p) => final_paths.push(p),
                     SegmentPlan::MergePair { first, second } => {
+                        let second_dur = probed
+                            .iter()
+                            .find(|(p, _)| p == &second)
+                            .map(|(_, d)| *d)
+                            .unwrap_or(0.0);
                         let ext = first
                             .extension()
                             .and_then(|e| e.to_str())
@@ -163,17 +184,59 @@ impl SessionCoordinator {
                             }
                             Err(e) => {
                                 let _ = std::fs::remove_file(&merged);
-                                tracing::warn!(
-                                    module = "ffmpeg",
-                                    session_id = %active.session_id,
-                                    "Junção de final curto falhou ({}); mantendo segmentos separados.",
-                                    e.root_cause
-                                );
                                 final_paths.push(first);
-                                final_paths.push(second);
+                                if is_micro_tail_segment(second_dur)
+                                    || second_dur < min_tail_keep_secs
+                                {
+                                    let _ = std::fs::remove_file(&second);
+                                    tracing::warn!(
+                                        module = "obs",
+                                        session_id = %active.session_id,
+                                        "Segmento final curto ({second_dur:.1}s) descartado após falha na junção ({}).",
+                                        e.root_cause
+                                    );
+                                } else {
+                                    tracing::warn!(
+                                        module = "ffmpeg",
+                                        session_id = %active.session_id,
+                                        "Junção de final curto falhou ({}); mantendo segmentos separados.",
+                                        e.root_cause
+                                    );
+                                    final_paths.push(second);
+                                }
                             }
                         }
                     }
+                }
+            }
+
+            // In multi-segment sessions, never publish a micro/short trailing segment as its own episode.
+            if final_paths.len() > 1 {
+                let mut kept = Vec::with_capacity(final_paths.len());
+                for (idx, p) in final_paths.iter().enumerate() {
+                    let known_dur = probed.iter().find(|(pp, _)| pp == p).map(|(_, d)| *d);
+                    let dur = match known_dur {
+                        Some(d) => d,
+                        None => probe_video_with_retry(p, 3, 250)
+                            .await
+                            .map(|pr| pr.duration_secs)
+                            .unwrap_or(0.0),
+                    };
+                    if idx + 1 == final_paths.len()
+                        && (is_micro_tail_segment(dur) || dur < min_tail_keep_secs)
+                    {
+                        let _ = std::fs::remove_file(p);
+                        tracing::warn!(
+                            module = "obs",
+                            session_id = %active.session_id,
+                            "Clipe final curto ({dur:.1}s) descartado automaticamente para evitar upload vazio."
+                        );
+                    } else {
+                        kept.push(p.clone());
+                    }
+                }
+                if !kept.is_empty() {
+                    final_paths = kept;
                 }
             }
 
@@ -206,7 +269,7 @@ impl SessionCoordinator {
                     effective_dest,
                 ) {
                     let size_bytes = std::fs::metadata(path).map(|m| m.len() as i64).unwrap_or(0);
-                    let dur_secs = probe_video(path)
+                    let dur_secs = probe_video_with_retry(path, 3, 250)
                         .await
                         .map(|p| p.duration_secs.round() as i64)
                         .unwrap_or(elapsed);

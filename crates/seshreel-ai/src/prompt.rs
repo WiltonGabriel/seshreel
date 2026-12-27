@@ -18,8 +18,14 @@ pub fn build_user_prompt(req: &AiGenerateRequest) -> String {
         req.frame_paths.len()
     );
 
-    if req.audio_path.is_some() {
-        out.push_str("Áudio anexado: SIM (use a fala para entender o conteúdo exato do vídeo).\n");
+    if let Some(audio) = req.audio_path.as_deref() {
+        let name = audio
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("audio.mp3");
+        out.push_str(&format!(
+            "Áudio anexado: SIM (arquivo: {name}; use a fala para entender o conteúdo exato do vídeo).\n"
+        ));
     }
 
     if let Some(ctx) = req.user_context.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -39,7 +45,16 @@ pub fn build_user_prompt(req: &AiGenerateRequest) -> String {
     if !req.frame_labels.is_empty() {
         out.push_str("\nFrames extraídos (índice -> timestamp):\n");
         for (idx, label) in req.frame_labels.iter().enumerate() {
-            out.push_str(&format!("- índice {idx}: {label}\n"));
+            if let Some(fname) = req
+                .frame_paths
+                .get(idx)
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+            {
+                out.push_str(&format!("- índice {idx}: {label} (arquivo: {fname})\n"));
+            } else {
+                out.push_str(&format!("- índice {idx}: {label}\n"));
+            }
         }
     }
 

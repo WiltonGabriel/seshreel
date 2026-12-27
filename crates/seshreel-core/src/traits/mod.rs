@@ -5,7 +5,7 @@ pub mod secrets;
 
 pub use ai::{
     AiChapter, AiEditPlan, AiEditPlanRequest, AiEditSegment, AiGenerateRequest,
-    AiGenerateResponse, AiProvider, AiTestResult,
+    AiGenerateResponse, AiProvider, AiTestResult, AiUsageMetrics,
 };
 pub use destination::EpisodeDestination;
 pub use obs::{AudioDeviceInfo, ObsConnectionInfo, ObsController, ObsEvent, ObsSceneSetupResult};

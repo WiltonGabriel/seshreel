@@ -139,6 +139,12 @@ fun CancelEpisodeDialog(
                         }
                     }
                 }
+
+                Text(
+                    "Dica: se quiser voltar ou tentar depois, use Pausar em vez de Cancelar.",
+                    fontSize = 11.sp,
+                    color = scheme.onSurfaceVariant
+                )
             }
         },
         dismissButton = {

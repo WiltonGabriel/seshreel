@@ -23,10 +23,35 @@ pub(crate) struct EpisodeJobRuntime {
     pub progress: EpisodeLiveProgress,
     pub active_pid: Option<u32>,
     pub cancel_tx: watch::Sender<bool>,
+    pub paused_tx: watch::Sender<bool>,
     pub skip_edit_flag: Arc<AtomicBool>,
     pub discarded_flag: Arc<AtomicBool>,
     pub delete_on_discard_paths: Vec<PathBuf>,
     pub pre_edit_tx: Option<mpsc::UnboundedSender<PreEditCommand>>,
+}
+
+impl EpisodeJobRuntime {
+    fn new(episode_id: &str, stage: &str, pre_edit_tx: Option<mpsc::UnboundedSender<PreEditCommand>>) -> (Self, watch::Receiver<bool>) {
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        let (paused_tx, _) = watch::channel(false);
+        (
+            Self {
+                progress: EpisodeLiveProgress {
+                    episode_id: episode_id.to_string(),
+                    stage: stage.to_string(),
+                    ..EpisodeLiveProgress::default()
+                },
+                active_pid: None,
+                cancel_tx,
+                paused_tx,
+                skip_edit_flag: Arc::new(AtomicBool::new(false)),
+                discarded_flag: Arc::new(AtomicBool::new(false)),
+                delete_on_discard_paths: Vec::new(),
+                pre_edit_tx,
+            },
+            cancel_rx,
+        )
+    }
 }
 
 #[derive(Clone, Default)]
@@ -39,29 +64,18 @@ impl ProcessingRegistry {
         Self::default()
     }
 
+    pub async fn has_job(&self, episode_id: &str) -> bool {
+        self.inner.lock().await.contains_key(episode_id)
+    }
+
     pub async fn ensure_job(&self, episode_id: &str, stage: &str) -> watch::Receiver<bool> {
         let mut map = self.inner.lock().await;
         if let Some(existing) = map.get_mut(episode_id) {
             existing.progress.stage = stage.to_string();
             return existing.cancel_tx.subscribe();
         }
-        let (cancel_tx, cancel_rx) = watch::channel(false);
-        map.insert(
-            episode_id.to_string(),
-            EpisodeJobRuntime {
-                progress: EpisodeLiveProgress {
-                    episode_id: episode_id.to_string(),
-                    stage: stage.to_string(),
-                    ..EpisodeLiveProgress::default()
-                },
-                active_pid: None,
-                cancel_tx,
-                skip_edit_flag: Arc::new(AtomicBool::new(false)),
-                discarded_flag: Arc::new(AtomicBool::new(false)),
-                delete_on_discard_paths: Vec::new(),
-                pre_edit_tx: None,
-            },
-        );
+        let (rt, cancel_rx) = EpisodeJobRuntime::new(episode_id, stage, None);
+        map.insert(episode_id.to_string(), rt);
         cancel_rx
     }
 
@@ -71,23 +85,8 @@ impl ProcessingRegistry {
         if let Some(existing) = map.get_mut(episode_id) {
             existing.pre_edit_tx = Some(tx);
         } else {
-            let (cancel_tx, _) = watch::channel(false);
-            map.insert(
-                episode_id.to_string(),
-                EpisodeJobRuntime {
-                    progress: EpisodeLiveProgress {
-                        episode_id: episode_id.to_string(),
-                        stage: "waiting_edit".to_string(),
-                        ..EpisodeLiveProgress::default()
-                    },
-                    active_pid: None,
-                    cancel_tx,
-                    skip_edit_flag: Arc::new(AtomicBool::new(false)),
-                    discarded_flag: Arc::new(AtomicBool::new(false)),
-                    delete_on_discard_paths: Vec::new(),
-                    pre_edit_tx: Some(tx),
-                },
-            );
+            let (rt, _) = EpisodeJobRuntime::new(episode_id, "waiting_edit", Some(tx));
+            map.insert(episode_id.to_string(), rt);
         }
         rx
     }
@@ -113,23 +112,8 @@ impl ProcessingRegistry {
             job.skip_edit_flag.store(false, Ordering::Release);
             cancel_rx
         } else {
-            let (cancel_tx, cancel_rx) = watch::channel(false);
-            map.insert(
-                episode_id.to_string(),
-                EpisodeJobRuntime {
-                    progress: EpisodeLiveProgress {
-                        episode_id: episode_id.to_string(),
-                        stage: "processing".to_string(),
-                        ..EpisodeLiveProgress::default()
-                    },
-                    active_pid: None,
-                    cancel_tx,
-                    skip_edit_flag: Arc::new(AtomicBool::new(false)),
-                    discarded_flag: Arc::new(AtomicBool::new(false)),
-                    delete_on_discard_paths: Vec::new(),
-                    pre_edit_tx: None,
-                },
-            );
+            let (rt, cancel_rx) = EpisodeJobRuntime::new(episode_id, "processing", None);
+            map.insert(episode_id.to_string(), rt);
             cancel_rx
         }
     }
@@ -142,24 +126,9 @@ impl ProcessingRegistry {
         if let Some(job) = map.get_mut(episode_id) {
             f(&mut job.progress);
         } else {
-            let (cancel_tx, _) = watch::channel(false);
-            let mut progress = EpisodeLiveProgress {
-                episode_id: episode_id.to_string(),
-                ..EpisodeLiveProgress::default()
-            };
-            f(&mut progress);
-            map.insert(
-                episode_id.to_string(),
-                EpisodeJobRuntime {
-                    progress,
-                    active_pid: None,
-                    cancel_tx,
-                    skip_edit_flag: Arc::new(AtomicBool::new(false)),
-                    discarded_flag: Arc::new(AtomicBool::new(false)),
-                    delete_on_discard_paths: Vec::new(),
-                    pre_edit_tx: None,
-                },
-            );
+            let (mut rt, _) = EpisodeJobRuntime::new(episode_id, "", None);
+            f(&mut rt.progress);
+            map.insert(episode_id.to_string(), rt);
         }
     }
 
@@ -185,9 +154,31 @@ impl ProcessingRegistry {
         let mut map = self.inner.lock().await;
         if let Some(job) = map.get_mut(episode_id) {
             job.active_pid = None;
-            job.progress.paused_by_user = false;
             job.progress.paused_by_game = false;
         }
+    }
+
+    pub async fn is_user_paused(&self, episode_id: &str) -> bool {
+        let map = self.inner.lock().await;
+        map.get(episode_id).is_some_and(|j| j.progress.paused_by_user)
+    }
+
+    pub async fn pause_receiver(&self, episode_id: &str) -> watch::Receiver<bool> {
+        let mut map = self.inner.lock().await;
+        if let Some(job) = map.get(episode_id) {
+            return job.paused_tx.subscribe();
+        }
+        let (rt, _) = EpisodeJobRuntime::new(episode_id, "processing", None);
+        let rx = rt.paused_tx.subscribe();
+        map.insert(episode_id.to_string(), rt);
+        rx
+    }
+
+    pub async fn current_stage(&self, episode_id: &str) -> Option<String> {
+        let map = self.inner.lock().await;
+        map.get(episode_id)
+            .map(|j| j.progress.stage.clone())
+            .filter(|s| !s.is_empty())
     }
 
     pub async fn is_skip_edit(&self, episode_id: &str) -> bool {
@@ -207,23 +198,8 @@ impl ProcessingRegistry {
         if let Some(job) = map.get(episode_id) {
             return job.cancel_tx.subscribe();
         }
-        let (cancel_tx, cancel_rx) = watch::channel(false);
-        map.insert(
-            episode_id.to_string(),
-            EpisodeJobRuntime {
-                progress: EpisodeLiveProgress {
-                    episode_id: episode_id.to_string(),
-                    stage: "processing".to_string(),
-                    ..EpisodeLiveProgress::default()
-                },
-                active_pid: None,
-                cancel_tx,
-                skip_edit_flag: Arc::new(AtomicBool::new(false)),
-                discarded_flag: Arc::new(AtomicBool::new(false)),
-                delete_on_discard_paths: Vec::new(),
-                pre_edit_tx: None,
-            },
-        );
+        let (rt, cancel_rx) = EpisodeJobRuntime::new(episode_id, "processing", None);
+        map.insert(episode_id.to_string(), rt);
         cancel_rx
     }
 
@@ -238,6 +214,8 @@ impl ProcessingRegistry {
             return false;
         };
         job.discarded_flag.store(true, Ordering::Release);
+        job.progress.paused_by_user = false;
+        let _ = job.paused_tx.send(false);
         if delete_file {
             job.delete_on_discard_paths = paths_to_delete;
         }
@@ -279,42 +257,26 @@ impl ProcessingRegistry {
     }
 
     pub async fn toggle_pause(&self, episode_id: &str) -> Result<bool, AppError> {
-        #[cfg(not(unix))]
-        {
-            let _ = episode_id;
-            return Err(AppError::system(
-                "pause_unsupported",
-                "Pausar FFmpeg no meio está disponível apenas no Linux/macOS",
-                "Use 'Pular edição' se quiser liberar a CPU imediatamente.",
+        let mut map = self.inner.lock().await;
+        let Some(job) = map.get_mut(episode_id) else {
+            return Err(AppError::storage(
+                "episode_not_active",
+                "Episódio não está em processamento no momento",
+                "Atualize a fila.",
             ));
-        }
-
+        };
+        let next_paused = !job.progress.paused_by_user;
         #[cfg(unix)]
-        {
-            let mut map = self.inner.lock().await;
-            let Some(job) = map.get_mut(episode_id) else {
-                return Err(AppError::storage(
-                    "episode_not_active",
-                    "Episódio não está em processamento no momento",
-                    "Atualize a fila.",
-                ));
-            };
-            let Some(pid) = job.active_pid else {
-                return Err(AppError::storage(
-                    "episode_no_pid",
-                    "Nenhum processo FFmpeg ativo para pausar agora",
-                    "Aguarde o início da renderização.",
-                ));
-            };
-            let next_paused = !job.progress.paused_by_user;
+        if let Some(pid) = job.active_pid {
             if next_paused {
                 send_unix_signal(pid, "-STOP");
             } else if !job.progress.paused_by_game {
                 send_unix_signal(pid, "-CONT");
             }
-            job.progress.paused_by_user = next_paused;
-            Ok(next_paused)
         }
+        job.progress.paused_by_user = next_paused;
+        let _ = job.paused_tx.send(next_paused);
+        Ok(next_paused)
     }
 
     pub async fn set_game_paused(&self, episode_id: &str, paused: bool) {

@@ -89,6 +89,7 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VE
             )
             """.trimIndent()
         )
+        createAiUsageTable(db)
 
         // Default project so the creator can send videos right away without setup friction.
         val values = ContentValues().apply {
@@ -101,11 +102,33 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VE
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Future migrations go here.
+        if (oldVersion < 2) {
+            createAiUsageTable(db)
+        }
+    }
+
+    private fun createAiUsageTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS ai_usage_ledger (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                usage_date TEXT NOT NULL,
+                model TEXT NOT NULL,
+                operation TEXT NOT NULL,
+                episode_id TEXT,
+                input_tokens INTEGER NOT NULL DEFAULT 0,
+                output_tokens INTEGER NOT NULL DEFAULT 0,
+                total_tokens INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'ok',
+                error_message TEXT,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     companion object {
         private const val DB_NAME = "seshreel_mobile.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
     }
 }

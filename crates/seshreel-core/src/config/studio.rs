@@ -13,8 +13,8 @@ pub enum VideoFormatOverride {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum EditingPreset {
-    #[default]
     None,
+    #[default]
     Basic,
     Polished,
     AiDirected,
@@ -73,7 +73,7 @@ impl ThumbnailStyle {
 }
 
 fn default_afk_min_secs() -> u32 {
-    120
+    60
 }
 
 fn default_true() -> bool {
@@ -88,7 +88,7 @@ pub struct EditingConfig {
     pub game_editing_preset: Option<EditingPreset>,
     pub trim_silence_edges: bool,
     pub cut_middle_pauses: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub cut_afk_freeze: bool,
     #[serde(default = "default_afk_min_secs")]
     pub afk_min_secs: u32,
@@ -122,12 +122,12 @@ pub struct EditingConfig {
 impl Default for EditingConfig {
     fn default() -> Self {
         Self {
-            preset: EditingPreset::None,
+            preset: EditingPreset::Basic,
             game_editing_preset: None,
             trim_silence_edges: true,
             cut_middle_pauses: false,
-            cut_afk_freeze: false,
-            afk_min_secs: 120,
+            cut_afk_freeze: true,
+            afk_min_secs: 60,
             use_hw_accel: true,
             max_cpu_threads: 0,
             silence_noise_db: -35,

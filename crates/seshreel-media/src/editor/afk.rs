@@ -3,7 +3,7 @@ use crate::editor::silence::KeepSegment;
 use crate::installer::resolve_media_binary;
 use std::path::Path;
 
-/// Runs FFmpeg `freezedetect` to find long AFK / static-screen intervals `(start, end)` in seconds.
+/// Runs FFmpeg `freezedetect` at low resolution/1fps to quickly find long AFK / static-screen intervals `(start, end)` in seconds.
 pub async fn detect_afk_freezes(
     video_path: &Path,
     min_freeze_secs: u32,
@@ -11,7 +11,7 @@ pub async fn detect_afk_freezes(
     hooks: Option<&FfmpegRunHooks>,
 ) -> Vec<(f64, f64)> {
     let min_secs = min_freeze_secs.max(10);
-    let filter = format!("freezedetect=n=-60dB:d={min_secs}");
+    let filter = format!("fps=1,scale=160:-2,freezedetect=n=-35dB:d={min_secs}");
     let ffmpeg = resolve_media_binary("ffmpeg", None);
     let mut cmd = build_low_priority_ffmpeg_command(&ffmpeg.to_string_lossy());
     cmd.args(["-hide_banner", "-nostats", "-progress", "pipe:1", "-i"])
@@ -59,14 +59,15 @@ pub fn parse_freezedetect_stderr(stderr: &str, total_duration_secs: f64) -> Vec<
 }
 
 /// Subtracts long AFK freeze intervals (leaving `margin_secs` breathing room on each edge) from `base_keeps`.
-pub fn merge_cut_intervals(
+/// Also returns `all_frozen = true` when virtually the entire video is static/loading.
+pub fn merge_cut_intervals_checked(
     total_duration: f64,
     base_keeps: &[KeepSegment],
     freeze_cuts: &[(f64, f64)],
     margin_secs: f64,
-) -> Vec<KeepSegment> {
+) -> (Vec<KeepSegment>, bool) {
     if freeze_cuts.is_empty() {
-        return base_keeps.to_vec();
+        return (base_keeps.to_vec(), false);
     }
 
     let mut adjusted_cuts: Vec<(f64, f64)> = freeze_cuts
@@ -78,7 +79,7 @@ pub fn merge_cut_intervals(
         })
         .collect();
     if adjusted_cuts.is_empty() {
-        return base_keeps.to_vec();
+        return (base_keeps.to_vec(), false);
     }
     adjusted_cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
 
@@ -105,11 +106,26 @@ pub fn merge_cut_intervals(
         }
     }
 
-    if out.is_empty() {
-        base_keeps.to_vec()
+    let kept_secs: f64 = out.iter().map(|s| (s.end - s.start).max(0.0)).sum();
+    let all_frozen = out.is_empty()
+        || (total_duration >= 30.0
+            && (kept_secs < 3.0 || kept_secs < total_duration * 0.03));
+
+    if out.is_empty() || all_frozen {
+        (base_keeps.to_vec(), true)
     } else {
-        out
+        (out, false)
     }
+}
+
+/// Subtracts long AFK freeze intervals (leaving `margin_secs` breathing room on each edge) from `base_keeps`.
+pub fn merge_cut_intervals(
+    total_duration: f64,
+    base_keeps: &[KeepSegment],
+    freeze_cuts: &[(f64, f64)],
+    margin_secs: f64,
+) -> Vec<KeepSegment> {
+    merge_cut_intervals_checked(total_duration, base_keeps, freeze_cuts, margin_secs).0
 }
 
 #[cfg(test)]
@@ -144,5 +160,21 @@ mod tests {
         assert!((merged[0].end - 121.0).abs() < 0.01);
         assert!((merged[1].start - 299.0).abs() < 0.01);
         assert!((merged[1].end - 600.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn flags_entirely_frozen_loading_screen_video() {
+        let base = vec![KeepSegment {
+            start: 0.0,
+            end: 300.0,
+        }];
+        let freezes = vec![(0.0, 300.0)];
+        let (_, all_frozen) = merge_cut_intervals_checked(300.0, &base, &freezes, 1.0);
+        assert!(all_frozen);
+
+        let partial = vec![(60.0, 180.0)];
+        let (kept, partial_frozen) = merge_cut_intervals_checked(300.0, &base, &partial, 1.0);
+        assert!(!partial_frozen);
+        assert_eq!(kept.len(), 2);
     }
 }

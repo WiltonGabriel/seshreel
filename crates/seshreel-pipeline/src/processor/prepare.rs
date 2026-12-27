@@ -1,16 +1,19 @@
-use super::{MAX_AI_AUDIO_BYTES, ensure_not_discarded, pending_video_path};
+use super::{
+    MAX_AI_AUDIO_BYTES, ensure_not_discarded, pending_video_path, record_ai_outcome,
+    wait_if_user_paused,
+};
 use crate::coordinator::progress::ProcessingRegistry;
 use crate::notifications::notify_event;
-use seshreel_ai::{format_srt, generate_edit_plan, transcribe_audio_to_cues};
+use seshreel_ai::{format_srt, generate_edit_plan_with_usage, transcribe_audio_to_cues_with_usage};
 use seshreel_core::{
     AiEditPlanRequest, AppConfig, AppError, AppMode, EditingPreset, Episode,
     EpisodeProcessingOverrides, EpisodeState, Game, SecretStore, UploadProcessingMode,
 };
 use seshreel_db::Database;
 use seshreel_media::{
-    ExtractedFrame, FfmpegRunHooks, VideoProbe, apply_video_editing_with_hooks,
-    burn_subtitles_into_video_with_hooks, detect_is_short, detect_silences, extract_ai_audio,
-    extract_frames, probe_video,
+    ExtractedFrame, FfmpegRunHooks, VideoProbe, apply_video_editing_with_freezes_and_hooks,
+    burn_subtitles_into_video_with_hooks, detect_afk_freezes, detect_is_short, detect_silences,
+    extract_ai_audio, extract_frames, probe_video,
 };
 use seshreel_watcher::check_smart_pause;
 use std::path::{Path, PathBuf};
@@ -24,6 +27,9 @@ pub(crate) struct PreparedMedia {
     pub frames: Vec<ExtractedFrame>,
     pub audio_path: Option<PathBuf>,
     pub tmp_dir: PathBuf,
+    pub all_static_frozen: bool,
+    pub ai_skip_recommended: bool,
+    pub ai_skip_reason: Option<String>,
 }
 
 async fn build_hooks(
@@ -193,6 +199,7 @@ pub(crate) async fn prepare_episode_media(
     }
 
     ensure_not_discarded(db, registry, episode_id).await?;
+    wait_if_user_paused(db, registry, episode_id, EpisodeState::Processing, "probing").await?;
 
     let _ = db
         .episodes()
@@ -241,8 +248,12 @@ pub(crate) async fn prepare_episode_media(
 
     let mut working_video = source_path.to_path_buf();
     let mut edited_audio_hint: Option<PathBuf> = None;
+    let mut all_static_frozen = false;
+    let mut ai_skip_recommended = false;
+    let mut ai_skip_reason: Option<String> = None;
 
     if effective_edit_preset != EditingPreset::None {
+        wait_if_user_paused(db, registry, episode_id, EpisodeState::Processing, "editing").await?;
         let _ = db
             .episodes()
             .update_state(episode_id, EpisodeState::Processing, Some("editing"));
@@ -273,30 +284,66 @@ pub(crate) async fn prepare_episode_media(
             None
         };
 
+        let mut precomputed_freezes: Option<Vec<(f64, f64)>> = None;
         let ai_plan = if use_ai && effective_edit_preset == EditingPreset::AiDirected {
+            let hooks_for_scan = build_hooks(registry, episode_id, "editing").await;
             let silences = detect_silences(
                 source_path,
                 cfg.editing.silence_noise_db,
                 cfg.editing.min_silence_secs,
             )
             .await;
+            let freezes = if cfg.editing.cut_afk_freeze
+                && probe.duration_secs > cfg.editing.afk_min_secs.max(10) as f64
+            {
+                let f = detect_afk_freezes(
+                    source_path,
+                    cfg.editing.afk_min_secs,
+                    probe.duration_secs,
+                    hooks_for_scan.as_ref(),
+                )
+                .await;
+                precomputed_freezes = Some(f.clone());
+                f
+            } else {
+                Vec::new()
+            };
+
+            let edit_frames_dir = tmp_dir.join("edit_frames");
+            let edit_frames = extract_frames(
+                source_path,
+                probe.duration_secs,
+                &edit_frames_dir,
+                cfg.ai.frame_count.clamp(1, 10),
+            )
+            .await
+            .unwrap_or_default();
+
             let plan_req = AiEditPlanRequest {
                 system_prompt: cfg.editing.edit_system_prompt.clone(),
                 duration_secs: probe.duration_secs,
                 silences,
+                freezes,
                 user_context: ep.user_context.clone(),
                 is_short,
                 audio_path: edit_plan_audio.clone(),
-                frame_paths: vec![],
+                frame_paths: edit_frames.iter().map(|f| f.path.clone()).collect(),
+                frame_labels: edit_frames.iter().map(|f| f.timestamp_label.clone()).collect(),
             };
-            match generate_edit_plan(&cfg.ai, api_key.clone(), plan_req).await {
-                Ok(plan) => {
+            match generate_edit_plan_with_usage(&cfg.ai, api_key.clone(), plan_req).await {
+                Ok((plan, usage)) => {
+                    record_ai_outcome(db, cfg, episode_id, "edit_plan", Some(&usage), None);
+                    if plan.skip_recommended {
+                        ai_skip_recommended = true;
+                        ai_skip_reason = plan.skip_reason.clone();
+                    }
                     if let Ok(json_str) = serde_json::to_string(&plan) {
                         let _ = db.episodes().save_edit_plan(episode_id, &json_str);
                     }
                     Some(plan)
                 }
                 Err(e) => {
+                    record_ai_outcome(db, cfg, episode_id, "edit_plan", None, Some(&e));
                     tracing::warn!(
                         module = "ai",
                         episode_id = %episode_id,
@@ -311,11 +358,12 @@ pub(crate) async fn prepare_episode_media(
         };
 
         ensure_not_discarded(db, registry, episode_id).await?;
+        wait_if_user_paused(db, registry, episode_id, EpisodeState::Processing, "editing").await?;
 
         let hooks = build_hooks(registry, episode_id, "editing").await;
         let pause_guard = spawn_mid_edit_game_pause_guard(db, cfg, registry, episode_id);
         let edited_out = pending_video_path(data_dir, episode_id);
-        let edit_res = apply_video_editing_with_hooks(
+        let edit_res = apply_video_editing_with_freezes_and_hooks(
             source_path,
             &edited_out,
             &probe,
@@ -323,6 +371,7 @@ pub(crate) async fn prepare_episode_media(
             effective_edit_preset,
             ai_plan.as_ref(),
             is_short,
+            precomputed_freezes.as_deref(),
             hooks.as_ref(),
         )
         .await;
@@ -334,6 +383,14 @@ pub(crate) async fn prepare_episode_media(
         }
 
         match edit_res {
+            Ok(outcome) if outcome.all_static_frozen => {
+                all_static_frozen = true;
+                if let Some(reg) = registry {
+                    let enc = outcome.encoder_used;
+                    reg.update_progress(episode_id, |p| p.encoder = Some(enc)).await;
+                }
+                edited_audio_hint = edit_plan_audio;
+            }
             Ok(outcome) if outcome.edited => {
                 working_video = outcome.output_path;
                 if let Some(reg) = registry {
@@ -444,8 +501,10 @@ pub(crate) async fn prepare_episode_media(
 
         if let Some(sub_audio_path) = sub_audio {
             ensure_not_discarded(db, registry, episode_id).await?;
-            match transcribe_audio_to_cues(&cfg.ai, api_key.clone(), &sub_audio_path, probe.duration_secs).await {
-                Ok(cues) if !cues.is_empty() => {
+            wait_if_user_paused(db, registry, episode_id, EpisodeState::Processing, "subtitling").await?;
+            match transcribe_audio_to_cues_with_usage(&cfg.ai, api_key.clone(), &sub_audio_path, probe.duration_secs).await {
+                Ok((cues, usage)) if !cues.is_empty() => {
+                    record_ai_outcome(db, cfg, episode_id, "subtitles", Some(&usage), None);
                     ensure_not_discarded(db, registry, episode_id).await?;
                     let cue_count = cues.len();
                     let srt_path = tmp_dir.join("subtitles.srt");
@@ -495,7 +554,8 @@ pub(crate) async fn prepare_episode_media(
                         }
                     }
                 }
-                Ok(_) => {
+                Ok((_, usage)) => {
+                    record_ai_outcome(db, cfg, episode_id, "subtitles", Some(&usage), None);
                     tracing::info!(
                         module = "ai",
                         episode_id = %episode_id,
@@ -503,6 +563,7 @@ pub(crate) async fn prepare_episode_media(
                     );
                 }
                 Err(e) => {
+                    record_ai_outcome(db, cfg, episode_id, "subtitles", None, Some(&e));
                     tracing::warn!(
                         module = "ai",
                         episode_id = %episode_id,
@@ -521,6 +582,14 @@ pub(crate) async fn prepare_episode_media(
     }
 
     ensure_not_discarded(db, registry, episode_id).await?;
+    wait_if_user_paused(
+        db,
+        registry,
+        episode_id,
+        EpisodeState::Processing,
+        "extracting_frames",
+    )
+    .await?;
 
     let _ = db
         .episodes()
@@ -553,5 +622,8 @@ pub(crate) async fn prepare_episode_media(
         frames,
         audio_path,
         tmp_dir,
+        all_static_frozen,
+        ai_skip_recommended,
+        ai_skip_reason,
     })
 }

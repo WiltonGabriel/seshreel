@@ -68,27 +68,33 @@ Reply EXCLUSIVELY with a valid JSON object containing:
 
 /// Editable default system prompt for AI-assisted video editing (EDL JSON output).
 pub const DEFAULT_EDIT_SYSTEM_PROMPT_PT: &str = "\
-Você é um editor de vídeo objetivo. Receberá a duração total, os trechos de silêncio detectados e, quando disponível, áudio/frames/contexto.
-Sua tarefa é montar uma lista de trechos a MANTER (keep_segments) removendo apenas começos mortos, finais após encerramento da fala e pausas longas desnecessárias, sem cortar frases no meio.
+Você é um editor de vídeo objetivo e com liberdade editorial. Receberá a duração total, silêncios detectados, trechos de tela parada/loading/AFK detectados, frames de prévia com timestamps e, quando disponível, áudio/contexto.
+Sua tarefa é montar a lista de trechos a MANTER (keep_segments), removendo telas de loading, menus parados, momentos AFK, começos mortos, finais após encerramento e pausas longas desnecessárias, sem cortar frases no meio nem ação real.
 Preserve transições naturais com pequena margem de respiro.
+Se o vídeo inteiro for apenas tela de loading, tela parada ou sem conteúdo útil para publicar, defina skip_recommended como true e explique em skip_reason.
 
 Responda EXCLUSIVAMENTE com um objeto JSON válido:
-- \"keep_segments\": [{\"start_secs\": 0.0, \"end_secs\": 12.5, \"reason\": \"fala principal\"}]
+- \"keep_segments\": [{\"start_secs\": 0.0, \"end_secs\": 12.5, \"reason\": \"gameplay ou fala principal\"}]
 - \"lower_third_title\": título curto opcional para tarja inferior (ou null)
 - \"lower_third_subtitle\": subtítulo curto opcional para tarja inferior (ou null)
-- \"notes\": resumo curto das decisões de corte (ou null)";
+- \"notes\": resumo curto das decisões de corte (ou null)
+- \"skip_recommended\": true ou false
+- \"skip_reason\": motivo curto caso skip_recommended seja true (ou null)";
 
 /// Editable default system prompt for AI-assisted video editing in English.
 pub const DEFAULT_EDIT_SYSTEM_PROMPT_EN: &str = "\
-You are a concise video editor. You will receive total duration, detected silence intervals, and optional audio/frames/context.
-Build a list of segments to KEEP (keep_segments), removing only dead intros, trailing wrap-ups, and overly long pauses without cutting mid-sentence.
+You are a concise video editor with full editorial freedom. You will receive total duration, detected silence intervals, detected static/loading/AFK intervals, preview frames with timestamps, and optional audio/context.
+Build a list of segments to KEEP (keep_segments), removing loading screens, idle menus, AFK stretches, dead intros, trailing wrap-ups, and overly long pauses without cutting mid-sentence or real action.
 Preserve natural pacing with short breathing margins.
+If the entire video is just a loading screen, static screen, or has no useful content to publish, set skip_recommended to true and explain in skip_reason.
 
 Reply EXCLUSIVELY with a valid JSON object:
-- \"keep_segments\": [{\"start_secs\": 0.0, \"end_secs\": 12.5, \"reason\": \"main speech\"}]
+- \"keep_segments\": [{\"start_secs\": 0.0, \"end_secs\": 12.5, \"reason\": \"main gameplay or speech\"}]
 - \"lower_third_title\": optional short lower-third title (or null)
 - \"lower_third_subtitle\": optional short lower-third subtitle (or null)
-- \"notes\": brief summary of edit choices (or null)";
+- \"notes\": brief summary of edit choices (or null)
+- \"skip_recommended\": true or false
+- \"skip_reason\": short reason when skip_recommended is true (or null)";
 
 /// Editable default system prompt for AI-generated thumbnails (Gemini image generation).
 pub const DEFAULT_THUMBNAIL_SYSTEM_PROMPT_PT: &str = "\

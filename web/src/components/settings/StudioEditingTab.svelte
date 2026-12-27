@@ -20,9 +20,9 @@
 
   const editPresets: { id: EditingPreset; label: string; desc: string }[] = [
     { id: 'none', label: 'Nenhuma', desc: 'Original sem re-encodar (mais rápido)' },
-    { id: 'basic', label: 'Básica', desc: 'Corta silêncio no início/fim + normaliza voz' },
+    { id: 'basic', label: 'Básica', desc: 'Corta silêncio nas bordas, tela parada/loading (AFK) e normaliza áudio' },
     { id: 'polished', label: 'Polida', desc: 'Básica + reduz ruído, pausas e tarja inferior' },
-    { id: 'ai_directed', label: 'Assistida por IA', desc: 'A IA define os cortes e a tarja via JSON' }
+    { id: 'ai_directed', label: 'Assistida por IA', desc: 'A IA recebe frames/silêncios/AFK e define os cortes via JSON' }
   ];
 
   const thumbStyles: { id: ThumbnailStyle; label: string; desc: string }[] = [
@@ -159,9 +159,9 @@
         <button
           type="button"
           onclick={() => {
-            draft.editing.game_editing_preset = 'none';
+            draft.editing.game_editing_preset = 'basic';
             draft.editing.cut_afk_freeze = true;
-            draft.editing.afk_min_secs = 120;
+            draft.editing.afk_min_secs = 60;
             draft.editing.use_hw_accel = true;
             draft.editing.subtitles_enabled = false;
             draft.thumbnail.style = 'episode';

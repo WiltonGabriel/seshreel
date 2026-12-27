@@ -1,4 +1,5 @@
 use super::SessionCoordinator;
+use chrono::Utc;
 use seshreel_core::ObsController;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,6 +35,7 @@ impl SessionCoordinator {
         let obs_ref = self.obs_client.clone();
         let transition_ref = self.transition_lock.clone();
         let splitting_flag = self.is_splitting.clone();
+        let last_split_ref = self.last_split_finished_at.clone();
 
         tokio::spawn(async move {
             loop {
@@ -58,6 +60,7 @@ impl SessionCoordinator {
                         break;
                     }
                 };
+                *last_split_ref.lock().await = Some(Utc::now());
                 match res {
                     Ok(()) => tracing::info!(
                         module = "obs",

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronDown, ChevronUp, FastForward, Film, Pause, Play, Terminal } from 'lucide-svelte';
+  import { ChevronDown, ChevronUp, FastForward, Pause, Play, Terminal } from 'lucide-svelte';
   import { formatTimer } from '../../lib/api';
   import type { Episode, EpisodeLiveProgress } from '../../lib/types';
   import ConfirmButton from '../common/ConfirmButton.svelte';
@@ -9,10 +9,9 @@
     progress: EpisodeLiveProgress;
     onTogglePause: (id: string) => Promise<void>;
     onSkipEdit: (id: string) => Promise<void>;
-    onOpenSource: (id: string) => Promise<void>;
   }
 
-  let { episode, progress, onTogglePause, onSkipEdit, onOpenSource }: Props = $props();
+  let { episode, progress, onTogglePause, onSkipEdit }: Props = $props();
   let expanded = $state(false);
   let busy = $state(false);
 
@@ -123,15 +122,6 @@
             {/snippet}
           </ConfirmButton>
         {/if}
-        <button
-          type="button"
-          onclick={() => void onOpenSource(episode.id)}
-          class="sr-spring sr-font-display flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold"
-          style="background: var(--sr-surface-high); color: var(--sr-text)"
-        >
-          <Film size={11} />
-          Ver vídeo bruto
-        </button>
       </div>
 
       <div

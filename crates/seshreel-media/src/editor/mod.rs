@@ -4,7 +4,9 @@ pub mod render;
 pub mod silence;
 pub mod subtitles;
 
-pub use afk::{detect_afk_freezes, merge_cut_intervals, parse_freezedetect_stderr};
+pub use afk::{
+    detect_afk_freezes, merge_cut_intervals, merge_cut_intervals_checked, parse_freezedetect_stderr,
+};
 pub use progress::{FfmpegProgressUpdate, FfmpegRunHooks};
 pub use render::{
     HwEncoder, RenderOutcome, detect_hw_video_encoder, effective_cpu_threads, is_full_video_span,
@@ -37,6 +39,7 @@ pub struct EditOutcome {
     pub edited: bool,
     pub segments_kept: usize,
     pub encoder_used: String,
+    pub all_static_frozen: bool,
 }
 
 /// Applies the configured video editing preset (`None`, `Basic`, `Polished`, `AiDirected`).
@@ -75,12 +78,39 @@ pub async fn apply_video_editing_with_hooks(
     is_short: bool,
     hooks: Option<&FfmpegRunHooks>,
 ) -> Result<EditOutcome, AppError> {
+    apply_video_editing_with_freezes_and_hooks(
+        input_path,
+        output_path,
+        probe,
+        cfg,
+        effective_preset,
+        ai_plan,
+        is_short,
+        None,
+        hooks,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn apply_video_editing_with_freezes_and_hooks(
+    input_path: &Path,
+    output_path: &Path,
+    probe: &VideoProbe,
+    cfg: &EditingConfig,
+    effective_preset: EditingPreset,
+    ai_plan: Option<&AiEditPlan>,
+    is_short: bool,
+    precomputed_freezes: Option<&[(f64, f64)]>,
+    hooks: Option<&FfmpegRunHooks>,
+) -> Result<EditOutcome, AppError> {
     if effective_preset == EditingPreset::None {
         return Ok(EditOutcome {
             output_path: input_path.to_path_buf(),
             edited: false,
             segments_kept: 1,
             encoder_used: "Original (sem edição)".to_string(),
+            all_static_frozen: false,
         });
     }
 
@@ -139,31 +169,51 @@ pub async fn apply_video_editing_with_hooks(
         }]
     };
 
+    let all_static_frozen = false;
     if cfg.cut_afk_freeze && probe.duration_secs > cfg.afk_min_secs.max(10) as f64 {
-        if let Some(cb) = hooks.and_then(|h| h.on_log_line.as_ref()) {
-            cb(format!(
-                "Verificando trechos parados/AFK (mín. {}s)...",
-                cfg.afk_min_secs.max(10)
-            ));
-        }
-        let freezes =
-            detect_afk_freezes(input_path, cfg.afk_min_secs, probe.duration_secs, hooks).await;
-        if is_cancelled(hooks) {
-            return Err(AppError::new(
-                seshreel_core::ErrorModule::Ffmpeg,
-                "ffmpeg_cancelled",
-                "Edição cancelada pelo usuário",
-                "Prosseguindo sem a etapa cancelada.",
-            ));
-        }
+        let freezes = if let Some(pre) = precomputed_freezes {
+            pre.to_vec()
+        } else {
+            if let Some(cb) = hooks.and_then(|h| h.on_log_line.as_ref()) {
+                cb(format!(
+                    "Verificando trechos parados/AFK (mín. {}s)...",
+                    cfg.afk_min_secs.max(10)
+                ));
+            }
+            let detected =
+                detect_afk_freezes(input_path, cfg.afk_min_secs, probe.duration_secs, hooks).await;
+            if is_cancelled(hooks) {
+                return Err(AppError::new(
+                    seshreel_core::ErrorModule::Ffmpeg,
+                    "ffmpeg_cancelled",
+                    "Edição cancelada pelo usuário",
+                    "Prosseguindo sem a etapa cancelada.",
+                ));
+            }
+            detected
+        };
         if !freezes.is_empty() {
+            let (merged, frozen_all) =
+                merge_cut_intervals_checked(probe.duration_secs, &keep_segments, &freezes, 1.0);
+            if frozen_all {
+                if let Some(cb) = hooks.and_then(|h| h.on_log_line.as_ref()) {
+                    cb("Vídeo quase 100% tela parada/loading — pausando para revisão sem re-encodar.".to_string());
+                }
+                return Ok(EditOutcome {
+                    output_path: input_path.to_path_buf(),
+                    edited: false,
+                    segments_kept: 0,
+                    encoder_used: "Tela estática/AFK detectada".to_string(),
+                    all_static_frozen: true,
+                });
+            }
             if let Some(cb) = hooks.and_then(|h| h.on_log_line.as_ref()) {
                 cb(format!(
                     "Detectado(s) {} trecho(s) AFK/tela parada — removendo automaticamente.",
                     freezes.len()
                 ));
             }
-            keep_segments = merge_cut_intervals(probe.duration_secs, &keep_segments, &freezes, 1.0);
+            keep_segments = merged;
         }
     }
 
@@ -212,6 +262,7 @@ pub async fn apply_video_editing_with_hooks(
         edited: rendered.edited,
         segments_kept: keep_segments.len(),
         encoder_used: rendered.encoder_used,
+        all_static_frozen,
     })
 }
 

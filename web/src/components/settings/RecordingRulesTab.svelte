@@ -152,49 +152,73 @@
     </label>
   </div>
 
-  <!-- Pre-edit countdown and confirmation -->
-  <div class="flex flex-col gap-3 rounded-2xl p-5" style="background: var(--sr-surface-low); border: 1px solid var(--sr-border)">
+  <!-- Step-by-step manual gates (pre-edit and pre-publish) -->
+  <div class="flex flex-col gap-3.5 rounded-2xl p-5" style="background: var(--sr-surface-low); border: 1px solid var(--sr-border)">
     <div>
       <span class="sr-font-display block text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text)">
-        Antes de iniciar a edição (após gravar)
+        Aprovação manual por etapa (na Fila)
       </span>
       <span class="text-[11px]" style="color: var(--sr-text-muted)">
-        Evita uso brusco de CPU assim que você fecha o jogo e dá tempo para conferir o vídeo bruto na Fila.
+        Controle separadamente se quer confirmar na Fila antes de iniciar a edição e antes de enviar para o YouTube.
       </span>
     </div>
 
     <div class="grid gap-3 sm:grid-cols-2">
-      <label class="grid gap-1 text-xs" style="color: var(--sr-text-muted)">
-        <span class="sr-font-display font-semibold" style="color: var(--sr-text)">Ao terminar de gravar</span>
-        <select
-          value={draft.rules.post_record_edit_mode ?? 'auto_delay'}
-          onchange={(e) => {
-            draft.rules.post_record_edit_mode = (e.currentTarget as HTMLSelectElement).value as 'auto_delay' | 'wait_confirmation';
-          }}
-          class="rounded-xl px-3.5 py-2 text-sm outline-none"
-          style="background: var(--sr-surface-high); border: 1px solid var(--sr-border); color: var(--sr-text)"
-        >
-          <option value="auto_delay">Aguardar tempo e iniciar automaticamente</option>
-          <option value="wait_confirmation">Aguardar minha confirmação no app</option>
-        </select>
-      </label>
-
-      {#if (draft.rules.post_record_edit_mode ?? 'auto_delay') === 'auto_delay'}
+      <div class="flex flex-col gap-2.5 rounded-xl p-3.5" style="background: var(--sr-surface-high)">
         <label class="grid gap-1 text-xs" style="color: var(--sr-text-muted)">
-          <span class="sr-font-display font-semibold" style="color: var(--sr-text)">Atraso antes de editar (s, mín. rec. 10s)</span>
-          <input
-            type="number"
-            min="10"
-            max="3600"
-            value={draft.rules.edit_start_delay_secs ?? 15}
-            oninput={(e) => {
-              draft.rules.edit_start_delay_secs = Math.max(0, Number((e.currentTarget as HTMLInputElement).value) || 0);
+          <span class="sr-font-display font-semibold" style="color: var(--sr-text)">1. Antes de editar (após gravar)</span>
+          <select
+            value={draft.rules.post_record_edit_mode ?? 'auto_delay'}
+            onchange={(e) => {
+              draft.rules.post_record_edit_mode = (e.currentTarget as HTMLSelectElement).value as 'auto_delay' | 'wait_confirmation';
             }}
-            class="sr-font-mono rounded-xl px-3.5 py-2 text-sm outline-none"
-            style="background: var(--sr-surface-high); border: 1px solid var(--sr-border); color: var(--sr-text)"
-          />
+            class="rounded-xl px-3 py-2 text-xs outline-none"
+            style="background: var(--sr-surface-low); border: 1px solid var(--sr-border); color: var(--sr-text)"
+          >
+            <option value="auto_delay">Aguardar tempo e editar automaticamente</option>
+            <option value="wait_confirmation">Aguardar meu clique na Fila para editar</option>
+          </select>
         </label>
-      {/if}
+
+        {#if (draft.rules.post_record_edit_mode ?? 'auto_delay') === 'auto_delay'}
+          <label class="grid gap-1 text-xs" style="color: var(--sr-text-muted)">
+            <span class="sr-font-display font-semibold" style="color: var(--sr-text)">Atraso antes de editar (s)</span>
+            <input
+              type="number"
+              min="10"
+              max="3600"
+              value={draft.rules.edit_start_delay_secs ?? 15}
+              oninput={(e) => {
+                draft.rules.edit_start_delay_secs = Math.max(0, Number((e.currentTarget as HTMLInputElement).value) || 0);
+              }}
+              class="sr-font-mono rounded-xl px-3 py-1.5 text-xs outline-none"
+              style="background: var(--sr-surface-low); border: 1px solid var(--sr-border); color: var(--sr-text)"
+            />
+          </label>
+        {:else}
+          <span class="text-[11px] leading-snug" style="color: var(--sr-text-muted)">
+            O vídeo fica parado na Fila após gravar para você ver o bruto e clicar em Iniciar edição.
+          </span>
+        {/if}
+      </div>
+
+      <div class="flex flex-col justify-between gap-2.5 rounded-xl p-3.5" style="background: var(--sr-surface-high)">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <span class="sr-font-display block text-xs font-semibold" style="color: var(--sr-text)">
+              2. Antes de enviar para o YouTube
+            </span>
+            <span class="mt-1 block text-[11px] leading-snug" style="color: var(--sr-text-muted)">
+              Pausa na Fila após a edição para você assistir ao vídeo, ajustar título/descrição e clicar manualmente para enviar ao YouTube.
+            </span>
+          </div>
+          <ToggleSwitch
+            checked={draft.rules.review_before_publish}
+            label="Confirmar manualmente antes de enviar para o YouTube"
+            onChange={(v) => (draft.rules.review_before_publish = v)}
+          />
+        </div>
+      </div>
     </div>
 
     <div class="grid gap-2.5 sm:grid-cols-3">
@@ -320,29 +344,16 @@
     {/if}
   </div>
 
-  <div class="grid gap-3 sm:grid-cols-2">
-    <div class="flex items-center justify-between rounded-2xl p-4" style="background: var(--sr-surface-low)">
-      <div>
-        <span class="text-sm block">Apagar .mp4 após upload</span>
-        <span class="text-[11px]" style="color: var(--sr-text-muted)">Remove o arquivo local assim que confirmar no YouTube.</span>
-      </div>
-      <ToggleSwitch
-        checked={draft.rules.delete_local_after_upload}
-        label="Apagar local após upload"
-        onChange={(v) => (draft.rules.delete_local_after_upload = v)}
-      />
+  <div class="flex items-center justify-between rounded-2xl p-4" style="background: var(--sr-surface-low)">
+    <div>
+      <span class="text-sm block">Apagar .mp4 após upload</span>
+      <span class="text-[11px]" style="color: var(--sr-text-muted)">Remove o arquivo local assim que confirmar no YouTube.</span>
     </div>
-    <div class="flex items-center justify-between rounded-2xl p-4" style="background: var(--sr-surface-low)">
-      <div>
-        <span class="text-sm block">Revisar antes de publicar</span>
-        <span class="text-[11px]" style="color: var(--sr-text-muted)">Permite aprovar/editar título e descrição na Fila antes do envio.</span>
-      </div>
-      <ToggleSwitch
-        checked={draft.rules.review_before_publish}
-        label="Revisar antes de publicar"
-        onChange={(v) => (draft.rules.review_before_publish = v)}
-      />
-    </div>
+    <ToggleSwitch
+      checked={draft.rules.delete_local_after_upload}
+      label="Apagar local após upload"
+      onChange={(v) => (draft.rules.delete_local_after_upload = v)}
+    />
   </div>
 
   <div class="flex flex-col gap-3 pt-1">

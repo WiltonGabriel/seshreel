@@ -77,7 +77,9 @@ object JsonParser {
         }
         return AiEditPlan(
             keepSegments = segments,
-            notes = obj.optString("notes", "")
+            notes = obj.optString("notes", ""),
+            skipRecommended = obj.optBoolean("skip_recommended", false),
+            skipReason = obj.optString("skip_reason", "").trim().takeIf { it.isNotEmpty() }
         )
     }
 }

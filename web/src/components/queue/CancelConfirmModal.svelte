@@ -105,6 +105,9 @@
           </span>
         </span>
       </label>
+      <p class="text-[11px] leading-snug" style="color: var(--sr-text-muted)">
+        {t.queue.cancelOrPauseHint}
+      </p>
     {:else}
       <p class="text-xs leading-relaxed" style="color: var(--sr-text-muted)">
         {t.queue.cancelKeepFileHint}

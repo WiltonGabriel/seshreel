@@ -18,6 +18,7 @@ const MIGRATION_0002: &str = include_str!("../../../migrations/0002_game_auto_pl
 const MIGRATION_0003: &str = include_str!("../../../migrations/0003_studio_and_import.sql");
 const MIGRATION_0004: &str = include_str!("../../../migrations/0004_app_kind_and_upload_overrides.sql");
 const MIGRATION_0005: &str = include_str!("../../../migrations/0005_game_start_delay.sql");
+const MIGRATION_0006: &str = include_str!("../../../migrations/0006_ai_usage_ledger.sql");
 
 #[derive(Debug)]
 struct PragmaCustomizer;
@@ -211,6 +212,19 @@ impl Database {
                 conn.execute(
                     "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
                     rusqlite::params![5i64, "0005_game_start_delay", Utc::now().to_rfc3339()],
+                )?;
+            }
+
+            let m6_applied: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = 6)",
+                [],
+                |row| row.get(0),
+            )?;
+            if !m6_applied {
+                conn.execute_batch(MIGRATION_0006)?;
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![6i64, "0006_ai_usage_ledger", Utc::now().to_rfc3339()],
                 )?;
             }
             Ok(())

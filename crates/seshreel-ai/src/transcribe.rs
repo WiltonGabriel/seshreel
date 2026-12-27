@@ -1,5 +1,5 @@
 use crate::providers::ApiAiProvider;
-use seshreel_core::{AiConfig, AiProviderKind, AppError, ErrorModule};
+use seshreel_core::{AiConfig, AiProviderKind, AiUsageMetrics, AppError, ErrorModule};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -32,13 +32,14 @@ Responda EXCLUSIVAMENTE com um objeto JSON válido neste formato:
 {\"cues\":[{\"start_secs\":0.0,\"end_secs\":2.8,\"text\":\"texto da fala\"}]}
 Se não houver fala audível, responda {\"cues\":[]}.";
 
-/// Transcribes an extracted audio file into time-synced subtitle cues using the configured AI API.
-pub async fn transcribe_audio_to_cues(
+/// Transcribes an extracted audio file into time-synced subtitle cues using the configured AI API,
+/// returning both cues and token usage metrics.
+pub async fn transcribe_audio_to_cues_with_usage(
     cfg: &AiConfig,
     api_key: Option<String>,
     audio_path: &Path,
     duration_secs: f64,
-) -> Result<Vec<SubtitleCue>, AppError> {
+) -> Result<(Vec<SubtitleCue>, AiUsageMetrics), AppError> {
     if cfg.provider != AiProviderKind::Api {
         return Err(AppError::new(
             ErrorModule::Ai,
@@ -58,10 +59,22 @@ pub async fn transcribe_audio_to_cues(
         "Duração total do áudio: {:.2}s. Transcreva toda a fala com timestamps precisos em JSON.",
         duration_secs.max(0.0)
     );
-    let raw = api
-        .call_raw(TRANSCRIBE_SYSTEM_PROMPT, &user_prompt, &[], Some(audio_path))
+    let (raw, usage) = api
+        .call_raw_with_usage(TRANSCRIBE_SYSTEM_PROMPT, &user_prompt, &[], Some(audio_path))
         .await?;
-    parse_subtitle_cues(&raw, duration_secs)
+    let cues = parse_subtitle_cues(&raw, duration_secs)?;
+    Ok((cues, usage))
+}
+
+/// Transcribes an extracted audio file into time-synced subtitle cues using the configured AI API.
+pub async fn transcribe_audio_to_cues(
+    cfg: &AiConfig,
+    api_key: Option<String>,
+    audio_path: &Path,
+    duration_secs: f64,
+) -> Result<Vec<SubtitleCue>, AppError> {
+    let (cues, _) = transcribe_audio_to_cues_with_usage(cfg, api_key, audio_path, duration_secs).await?;
+    Ok(cues)
 }
 
 /// Parses and sanitizes AI transcription JSON, clamping bounds, sorting, and preventing overlaps.

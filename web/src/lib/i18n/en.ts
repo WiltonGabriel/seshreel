@@ -58,7 +58,14 @@ export const EN: TranslationDict = {
     cancelDeleteHint: 'Permanently deletes the video file from disk when cancelling.',
     cancelConfirmOnly: 'Confirm cancel',
     cancelConfirmDelete: 'Cancel and delete file',
-    cancelBack: 'Back'
+    cancelBack: 'Back',
+    pauseAction: 'Pause',
+    resumeAction: 'Resume',
+    pausedByUser: 'Paused',
+    completedToday: 'Completed today',
+    completedTodayHint: 'Shows only items completed today — clears automatically tomorrow.',
+    completedTodayEmpty: 'No videos completed today yet.',
+    cancelOrPauseHint: 'Tip: if you want to resume later, use Pause instead of Cancel.'
   },
   games: {
     title: 'Apps',

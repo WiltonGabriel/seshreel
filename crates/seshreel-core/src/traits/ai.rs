@@ -48,6 +48,14 @@ pub struct AiEditSegment {
     pub reason: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AiUsageMetrics {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub total_tokens: u64,
+    pub is_estimated: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AiEditPlan {
     #[serde(default)]
@@ -58,6 +66,10 @@ pub struct AiEditPlan {
     pub lower_third_subtitle: Option<String>,
     #[serde(default)]
     pub notes: Option<String>,
+    #[serde(default)]
+    pub skip_recommended: bool,
+    #[serde(default)]
+    pub skip_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,6 +78,8 @@ pub struct AiEditPlanRequest {
     pub duration_secs: f64,
     pub silences: Vec<(f64, f64)>,
     #[serde(default)]
+    pub freezes: Vec<(f64, f64)>,
+    #[serde(default)]
     pub user_context: Option<String>,
     #[serde(default)]
     pub is_short: bool,
@@ -73,6 +87,8 @@ pub struct AiEditPlanRequest {
     pub audio_path: Option<PathBuf>,
     #[serde(default)]
     pub frame_paths: Vec<PathBuf>,
+    #[serde(default)]
+    pub frame_labels: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -58,7 +58,14 @@ export const PT_BR: TranslationDict = {
     cancelDeleteHint: 'Remove permanentemente o arquivo de vídeo do disco junto com o cancelamento.',
     cancelConfirmOnly: 'Confirmar cancelamento',
     cancelConfirmDelete: 'Cancelar e excluir arquivo',
-    cancelBack: 'Voltar'
+    cancelBack: 'Voltar',
+    pauseAction: 'Pausar',
+    resumeAction: 'Retomar',
+    pausedByUser: 'Pausado',
+    completedToday: 'Concluídos hoje',
+    completedTodayHint: 'Mostra apenas os concluídos hoje — some automaticamente amanhã.',
+    completedTodayEmpty: 'Nenhum vídeo concluído hoje ainda.',
+    cancelOrPauseHint: 'Dica: se quiser voltar ou tentar depois, use Pausar em vez de Cancelar.'
   },
   games: {
     title: 'Apps',

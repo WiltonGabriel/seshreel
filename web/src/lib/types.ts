@@ -217,12 +217,43 @@ export interface LogEvent {
   fields_json: string | null;
 }
 
+export interface AiProviderUsageBreakdown {
+  provider: string;
+  model: string;
+  requests_today: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  has_estimated: boolean;
+  quota_errors_today: number;
+}
+
+export interface AiQuotaSummary {
+  usage_date: string;
+  active_provider: string;
+  active_model: string;
+  requests_today: number;
+  input_tokens_today: number;
+  output_tokens_today: number;
+  total_tokens_today: number;
+  total_tokens_all_time: number;
+  has_estimated_tokens: boolean;
+  daily_token_limit: number;
+  daily_request_limit: number;
+  quota_exhausted: boolean;
+  quota_errors_today: number;
+  last_quota_error: string | null;
+  last_quota_error_at: string | null;
+  by_provider: AiProviderUsageBreakdown[];
+}
+
 export interface DailyQuotaSummary {
   quota_date: string;
   units_used: number;
   daily_limit: number;
   uploads_today: number;
   remaining_units: number;
+  ai?: AiQuotaSummary | null;
 }
 
 export interface EditingConfig {
@@ -340,6 +371,8 @@ export interface AppConfig {
     analyze_audio: boolean;
     thumbnail_enhance: boolean;
     thumbnail_badge: boolean;
+    daily_token_limit?: number;
+    daily_request_limit?: number;
     system_prompt: string;
   };
   editing: EditingConfig;

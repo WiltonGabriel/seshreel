@@ -34,6 +34,10 @@ pub struct AiConfig {
     pub analyze_audio: bool,
     pub thumbnail_enhance: bool,
     pub thumbnail_badge: bool,
+    #[serde(default)]
+    pub daily_token_limit: u64,
+    #[serde(default)]
+    pub daily_request_limit: u32,
     pub system_prompt: String,
 }
 
@@ -52,6 +56,8 @@ impl Default for AiConfig {
             analyze_audio: false,
             thumbnail_enhance: true,
             thumbnail_badge: false,
+            daily_token_limit: 0,
+            daily_request_limit: 0,
             system_prompt: DEFAULT_SYSTEM_PROMPT.to_string(),
         }
     }

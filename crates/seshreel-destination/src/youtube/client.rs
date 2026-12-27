@@ -261,6 +261,30 @@ impl YoutubeClient {
         file_path: &Path,
         metadata: &YoutubeUploadMetadata,
         bandwidth_limit_mbps: u32,
+        on_progress: F,
+    ) -> Result<String, AppError>
+    where
+        F: FnMut(u64) + Send,
+    {
+        self.upload_video_resumable_with_pause(
+            access_token,
+            file_path,
+            metadata,
+            bandwidth_limit_mbps,
+            None,
+            on_progress,
+        )
+        .await
+    }
+
+    /// Performs a chunked resumable upload to YouTube Data API v3, optionally pausing between chunks.
+    pub async fn upload_video_resumable_with_pause<F>(
+        &self,
+        access_token: &str,
+        file_path: &Path,
+        metadata: &YoutubeUploadMetadata,
+        bandwidth_limit_mbps: u32,
+        mut pause_rx: Option<tokio::sync::watch::Receiver<bool>>,
         mut on_progress: F,
     ) -> Result<String, AppError>
     where
@@ -336,6 +360,13 @@ impl YoutubeClient {
         let mut offset: u64 = 0;
 
         loop {
+            if let Some(rx) = pause_rx.as_mut() {
+                while *rx.borrow() {
+                    if rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            }
             // Fill up to CHUNK_SIZE bytes (multiple of 256 KiB as required by YouTube resumable uploads).
             let mut n = 0usize;
             while n < CHUNK_SIZE {

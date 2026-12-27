@@ -3,6 +3,7 @@ package io.seshreel.mobile.ai
 import android.util.Base64
 import io.seshreel.mobile.domain.AiEditPlan
 import io.seshreel.mobile.domain.AiMetadata
+import io.seshreel.mobile.domain.AiUsageMetrics
 import io.seshreel.mobile.domain.AppConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -17,6 +18,8 @@ import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
 class GeminiClient {
+    var onUsageRecorded: ((episodeId: String?, model: String, operation: String, usage: AiUsageMetrics?, status: String, errorMsg: String?) -> Unit)? = null
+
     private val http = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
@@ -33,7 +36,9 @@ class GeminiClient {
                     apiKey = apiKey,
                     model = model,
                     parts = JSONArray().put(JSONObject().put("text", "Responda apenas: OK")),
-                    systemInstruction = null
+                    systemInstruction = null,
+                    episodeId = null,
+                    operation = "test"
                 )
                 if (text.isBlank()) throw IllegalStateException("Resposta vazia da API Gemini.")
                 System.currentTimeMillis() - start
@@ -82,7 +87,8 @@ class GeminiClient {
         isShort: Boolean,
         userContext: String?,
         projectCustomPrompt: String?,
-        frameFiles: List<File>
+        frameFiles: List<File>,
+        episodeId: String? = null
     ): Result<AiMetadata> = withContext(Dispatchers.IO) {
         runCatching {
             val parts = JSONArray()
@@ -108,7 +114,9 @@ class GeminiClient {
                 model = config.geminiModel,
                 parts = parts,
                 systemInstruction = config.metadataPrompt,
-                jsonMode = true
+                jsonMode = true,
+                episodeId = episodeId,
+                operation = "metadata"
             )
             val fallback = "$projectName #${String.format("%02d", epNumber)}"
             JsonParser.parseMetadata(raw, fallback)
@@ -122,7 +130,8 @@ class GeminiClient {
         durationSecs: Double,
         isShort: Boolean,
         userContext: String?,
-        frameFiles: List<File>
+        frameFiles: List<File>,
+        episodeId: String? = null
     ): Result<AiEditPlan> = withContext(Dispatchers.IO) {
         runCatching {
             val parts = JSONArray()
@@ -146,7 +155,9 @@ class GeminiClient {
                 model = config.geminiModel,
                 parts = parts,
                 systemInstruction = config.editPrompt,
-                jsonMode = true
+                jsonMode = true,
+                episodeId = episodeId,
+                operation = "edit_plan"
             )
             JsonParser.parseEditPlan(raw)
                 ?: throw IllegalStateException("Plano de edição da IA inválido.")
@@ -159,7 +170,8 @@ class GeminiClient {
         referenceFrame: File,
         title: String,
         headline: String,
-        outFile: File
+        outFile: File,
+        episodeId: String? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val prompt = config.thumbnailPrompt
@@ -188,9 +200,20 @@ class GeminiClient {
             http.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
                 if (!res.isSuccessful) {
+                    val status = if (res.code == 429) "quota_exceeded" else "error"
+                    onUsageRecorded?.invoke(
+                        episodeId,
+                        config.geminiImageModel,
+                        "thumbnail",
+                        null,
+                        status,
+                        "Imagem Gemini falhou (HTTP ${res.code})."
+                    )
                     throw IllegalStateException("Imagem Gemini falhou (HTTP ${res.code}).")
                 }
                 val root = JSONObject(body)
+                val usage = parseUsageMetadata(root)
+                onUsageRecorded?.invoke(episodeId, config.geminiImageModel, "thumbnail", usage, "ok", null)
                 val outParts = root.optJSONArray("candidates")
                     ?.optJSONObject(0)
                     ?.optJSONObject("content")
@@ -216,7 +239,9 @@ class GeminiClient {
         model: String,
         parts: JSONArray,
         systemInstruction: String?,
-        jsonMode: Boolean = false
+        jsonMode: Boolean = false,
+        episodeId: String? = null,
+        operation: String = "metadata"
     ): String {
         val cleanModel = model.trim().removePrefix("models/").ifEmpty { "gemini-2.5-flash" }
         val payload = JSONObject()
@@ -248,11 +273,14 @@ class GeminiClient {
                 val msg = runCatching {
                     JSONObject(body).optJSONObject("error")?.optString("message")
                 }.getOrNull().orEmpty()
-                throw IllegalStateException(
-                    "Erro Gemini HTTP ${res.code}" + if (msg.isNotBlank()) ": $msg" else ""
-                )
+                val errText = "Erro Gemini HTTP ${res.code}" + if (msg.isNotBlank()) ": $msg" else ""
+                val status = if (res.code == 429) "quota_exceeded" else "error"
+                onUsageRecorded?.invoke(episodeId, cleanModel, operation, null, status, errText)
+                throw IllegalStateException(errText)
             }
             val root = JSONObject(body)
+            val usage = parseUsageMetadata(root)
+            onUsageRecorded?.invoke(episodeId, cleanModel, operation, usage, "ok", null)
             val respParts = root.optJSONArray("candidates")
                 ?.optJSONObject(0)
                 ?.optJSONObject("content")
@@ -268,6 +296,14 @@ class GeminiClient {
             }
             return fallback
         }
+    }
+
+    private fun parseUsageMetadata(root: JSONObject): AiUsageMetrics? {
+        val meta = root.optJSONObject("usageMetadata") ?: return null
+        val input = meta.optLong("promptTokenCount", 0L)
+        val output = meta.optLong("candidatesTokenCount", 0L) + meta.optLong("thoughtsTokenCount", 0L)
+        val total = meta.optLong("totalTokenCount", input + output)
+        return AiUsageMetrics(inputTokens = input, outputTokens = output, totalTokens = total)
     }
 
     private fun inlineImagePart(file: File): JSONObject {

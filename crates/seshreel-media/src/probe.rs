@@ -76,3 +76,38 @@ pub async fn probe_video(path: &Path) -> Result<VideoProbe, AppError> {
         size_bytes,
     })
 }
+
+/// Retries `probe_video` when OBS may still be flushing MP4/MKV headers.
+pub async fn probe_video_with_retry(
+    path: &Path,
+    attempts: usize,
+    delay_ms: u64,
+) -> Result<VideoProbe, AppError> {
+    let max_attempts = attempts.max(1);
+    let mut last_err = None;
+    for attempt in 0..max_attempts {
+        match probe_video(path).await {
+            Ok(probe) if probe.duration_secs > 0.0 => return Ok(probe),
+            Ok(probe) => {
+                if attempt + 1 == max_attempts {
+                    return Ok(probe);
+                }
+            }
+            Err(e) => {
+                last_err = Some(e);
+                if attempt + 1 == max_attempts {
+                    break;
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+    }
+    Err(last_err.unwrap_or_else(|| {
+        AppError::new(
+            ErrorModule::Ffmpeg,
+            "ffprobe_failed",
+            format!("ffprobe não obteve duração válida para '{}'", path.display()),
+            "Verifique se o arquivo não está corrompido ou ainda aberto pelo OBS.",
+        )
+    }))
+}

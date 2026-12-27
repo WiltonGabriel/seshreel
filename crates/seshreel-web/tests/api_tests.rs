@@ -203,6 +203,7 @@ async fn health_games_hooks_and_diagnostics_endpoints_work() {
 
     // Cancel recording
     let res = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -217,4 +218,25 @@ async fn health_games_hooks_and_diagnostics_endpoints_work() {
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
     let text = String::from_utf8(bytes.to_vec()).unwrap();
     assert!(text.contains("\"cancelled\":true"));
+
+    // Queue returns completed_today list
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri("/api/queue").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let q_bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let q_text = String::from_utf8(q_bytes.to_vec()).unwrap();
+    assert!(q_text.contains("\"completed_today\""));
+
+    // Quota returns AI token/quota summary
+    let res = app
+        .oneshot(Request::builder().uri("/api/quota").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let qta_bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let qta_text = String::from_utf8(qta_bytes.to_vec()).unwrap();
+    assert!(qta_text.contains("\"ai\""));
 }

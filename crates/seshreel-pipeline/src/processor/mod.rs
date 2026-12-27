@@ -37,6 +37,100 @@ pub(crate) fn pending_video_path(data_dir: &Path, episode_id: &str) -> PathBuf {
     data_dir.join("tmp").join(episode_id).join("edited.mp4")
 }
 
+pub(crate) fn record_ai_outcome(
+    db: &Database,
+    cfg: &AppConfig,
+    episode_id: &str,
+    operation: &str,
+    usage: Option<&seshreel_core::AiUsageMetrics>,
+    err: Option<&AppError>,
+) {
+    let usage_date = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let (provider, model) = match cfg.ai.provider {
+        seshreel_core::AiProviderKind::Api => ("api", cfg.ai.api_model.as_str()),
+        seshreel_core::AiProviderKind::Cli => ("cli", cfg.ai.cli_command.as_str()),
+    };
+    let (input_tokens, output_tokens, total_tokens, is_estimated) = match usage {
+        Some(u) => (u.input_tokens, u.output_tokens, u.total_tokens, u.is_estimated),
+        None => (0, 0, 0, false),
+    };
+    let (status, error_code, error_message) = match err {
+        None => ("ok", None, None),
+        Some(e) if matches!(e.code.as_str(), "ai_rate_limited" | "ai_cli_quota_exceeded") => {
+            ("quota_exceeded", Some(e.code.as_str()), Some(e.root_cause.as_str()))
+        }
+        Some(e) => ("error", Some(e.code.as_str()), Some(e.root_cause.as_str())),
+    };
+    let _ = db.quota().record_ai_usage(
+        &usage_date,
+        provider,
+        model,
+        operation,
+        Some(episode_id),
+        input_tokens,
+        output_tokens,
+        total_tokens,
+        is_estimated,
+        status,
+        error_code,
+        error_message,
+    );
+}
+
+pub(crate) async fn wait_if_user_paused(
+    db: &Database,
+    registry: Option<&ProcessingRegistry>,
+    episode_id: &str,
+    state: EpisodeState,
+    resume_substate: &str,
+) -> Result<(), AppError> {
+    ensure_not_discarded(db, registry, episode_id).await?;
+    let Some(reg) = registry else {
+        return Ok(());
+    };
+    if !reg.is_user_paused(episode_id).await {
+        return Ok(());
+    }
+    let _ = db
+        .episodes()
+        .update_state(episode_id, state, Some("paused_user"));
+    let mut pause_rx = reg.pause_receiver(episode_id).await;
+    let mut cancel_rx = reg.cancel_receiver(episode_id).await;
+    while *pause_rx.borrow() {
+        if *cancel_rx.borrow() && reg.is_discarded(episode_id).await {
+            return Err(AppError::storage(
+                "episode_discarded",
+                "Episódio cancelado pelo usuário",
+                "Nenhuma ação necessária.",
+            ));
+        }
+        tokio::select! {
+            r = pause_rx.changed() => {
+                if r.is_err() {
+                    break;
+                }
+            }
+            r = cancel_rx.changed() => {
+                if r.is_err() {
+                    break;
+                }
+                if *cancel_rx.borrow_and_update() && reg.is_discarded(episode_id).await {
+                    return Err(AppError::storage(
+                        "episode_discarded",
+                        "Episódio cancelado pelo usuário",
+                        "Nenhuma ação necessária.",
+                    ));
+                }
+            }
+        }
+    }
+    ensure_not_discarded(db, registry, episode_id).await?;
+    let _ = db
+        .episodes()
+        .update_state(episode_id, state, Some(resume_substate));
+    Ok(())
+}
+
 pub(crate) async fn ensure_not_discarded(
     db: &Database,
     registry: Option<&ProcessingRegistry>,
@@ -115,13 +209,6 @@ pub async fn process_episode_with_registry(
             if let Some(sid) = session_id.as_deref() {
                 sync_session_state(&db, sid);
             }
-        }
-        Err(e) if e.code == "episode_discarded" => {
-            tracing::info!(
-                module = "system",
-                episode_id = %episode_id,
-                "Tarefa de processamento encerrada porque o episódio foi descartado."
-            );
         }
         Err(e) if e.code == "episode_discarded" => {
             cleanup_discarded_episode(&data_dir, &episode_id, registry.as_ref()).await;
@@ -207,6 +294,18 @@ async fn process_episode_inner(
     .await?;
 
     ensure_not_discarded(db, registry, episode_id).await?;
+    wait_if_user_paused(
+        db,
+        registry,
+        episode_id,
+        EpisodeState::Processing,
+        if use_ai {
+            "ai_generating"
+        } else {
+            "rendering_thumbnail"
+        },
+    )
+    .await?;
 
     if let Some(reg) = registry {
         reg.update_progress(episode_id, |p| {
@@ -292,37 +391,56 @@ async fn process_episode_inner(
             )
             .await;
         }
-        if let Ok(check) = quick_health_check_video(&prepared.working_video).await {
-            let mut problems = Vec::new();
+        let mut problems = Vec::new();
+        if prepared.probe.duration_secs < 5.0 {
+            problems.push(format!(
+                "vídeo muito curto ({:.1}s < 5s)",
+                prepared.probe.duration_secs
+            ));
+        }
+        if prepared.all_static_frozen {
+            problems.push("vídeo praticamente 100% tela parada/loading (AFK)".to_string());
+        }
+        if prepared.ai_skip_recommended {
+            problems.push(
+                prepared
+                    .ai_skip_reason
+                    .clone()
+                    .unwrap_or_else(|| "IA recomendou revisão antes de publicar".to_string()),
+            );
+        }
+        if !prepared.all_static_frozen
+            && let Ok(check) = quick_health_check_video(&prepared.working_video).await
+        {
             if check.is_black_screen {
-                problems.push("tela preta detectada");
+                problems.push("tela preta detectada".to_string());
             }
             if check.audio_silent {
-                problems.push("áudio mudo ou ausente");
+                problems.push("áudio mudo ou ausente".to_string());
             }
-            if !problems.is_empty() {
-                force_review = true;
-                let msg = format!(
-                    "Checagem pré-upload encontrou: {}. O envio foi pausado para revisão.",
-                    problems.join(" e ")
-                );
-                if let Some(reg) = registry {
-                    reg.push_log(episode_id, format!("AVISO: {msg}")).await;
-                }
-                tracing::warn!(
-                    module = "system",
-                    episode_id = %episode_id,
-                    "{msg}"
-                );
-                notify_event(
-                    &cfg.notifications,
-                    secrets,
-                    "SeshReel — Revise antes de publicar",
-                    &msg,
-                    true,
-                )
-                .await;
+        }
+        if !problems.is_empty() {
+            force_review = true;
+            let msg = format!(
+                "Checagem pré-upload encontrou: {}. O envio foi pausado para revisão.",
+                problems.join(" e ")
+            );
+            if let Some(reg) = registry {
+                reg.push_log(episode_id, format!("AVISO: {msg}")).await;
             }
+            tracing::warn!(
+                module = "system",
+                episode_id = %episode_id,
+                "{msg}"
+            );
+            notify_event(
+                &cfg.notifications,
+                secrets,
+                "SeshReel — Revise antes de publicar",
+                &msg,
+                true,
+            )
+            .await;
         }
     }
 
@@ -331,7 +449,7 @@ async fn process_episode_inner(
     let should_review = force_review
         || overrides
             .review_before_publish
-            .unwrap_or(cfg.rules.review_before_publish && use_ai);
+            .unwrap_or(cfg.rules.review_before_publish);
     if should_review {
         let meta_path = pending_metadata_path(data_dir, episode_id);
         if let Some(parent) = meta_path.parent() {

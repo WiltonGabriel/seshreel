@@ -59,25 +59,31 @@ Reply EXCLUSIVELY with a valid JSON object containing:
 - "thumbnail_frame_index": integer (0 to total_frames - 1)
 - "thumbnail_headline": short, strong 2-4 word uppercase headline for the thumbnail`;
 
-export const DEFAULT_EDIT_SYSTEM_PROMPT_PT = `Você é um editor de vídeo objetivo. Receberá a duração total, os trechos de silêncio detectados e, quando disponível, áudio/frames/contexto.
-Sua tarefa é montar uma lista de trechos a MANTER (keep_segments) removendo apenas começos mortos, finais após encerramento da fala e pausas longas desnecessárias, sem cortar frases no meio.
+export const DEFAULT_EDIT_SYSTEM_PROMPT_PT = `Você é um editor de vídeo objetivo e com liberdade editorial. Receberá a duração total, silêncios detectados, trechos de tela parada/loading/AFK detectados, frames de prévia com timestamps e, quando disponível, áudio/contexto.
+Sua tarefa é montar a lista de trechos a MANTER (keep_segments), removendo telas de loading, menus parados, momentos AFK, começos mortos, finais após encerramento e pausas longas desnecessárias, sem cortar frases no meio nem ação real.
 Preserve transições naturais com pequena margem de respiro.
+Se o vídeo inteiro for apenas tela de loading, tela parada ou sem conteúdo útil para publicar, defina skip_recommended como true e explique em skip_reason.
 
 Responda EXCLUSIVAMENTE com um objeto JSON válido:
-- "keep_segments": [{"start_secs": 0.0, "end_secs": 12.5, "reason": "fala principal"}]
+- "keep_segments": [{"start_secs": 0.0, "end_secs": 12.5, "reason": "gameplay ou fala principal"}]
 - "lower_third_title": título curto opcional para tarja inferior (ou null)
 - "lower_third_subtitle": subtítulo curto opcional para tarja inferior (ou null)
-- "notes": resumo curto das decisões de corte (ou null)`;
+- "notes": resumo curto das decisões de corte (ou null)
+- "skip_recommended": true ou false
+- "skip_reason": motivo curto caso skip_recommended seja true (ou null)`;
 
-export const DEFAULT_EDIT_SYSTEM_PROMPT_EN = `You are a concise video editor. You will receive total duration, detected silence intervals, and optional audio/frames/context.
-Build a list of segments to KEEP (keep_segments), removing only dead intros, trailing wrap-ups, and overly long pauses without cutting mid-sentence.
+export const DEFAULT_EDIT_SYSTEM_PROMPT_EN = `You are a concise video editor with full editorial freedom. You will receive total duration, detected silence intervals, detected static/loading/AFK intervals, preview frames with timestamps, and optional audio/context.
+Build a list of segments to KEEP (keep_segments), removing loading screens, idle menus, AFK stretches, dead intros, trailing wrap-ups, and overly long pauses without cutting mid-sentence or real action.
 Preserve natural pacing with short breathing margins.
+If the entire video is just a loading screen, static screen, or has no useful content to publish, set skip_recommended to true and explain in skip_reason.
 
 Reply EXCLUSIVELY with a valid JSON object:
-- "keep_segments": [{"start_secs": 0.0, "end_secs": 12.5, "reason": "main speech"}]
+- "keep_segments": [{"start_secs": 0.0, "end_secs": 12.5, "reason": "main gameplay or speech"}]
 - "lower_third_title": optional short lower-third title (or null)
 - "lower_third_subtitle": optional short lower-third subtitle (or null)
-- "notes": brief summary of edit choices (or null)`;
+- "notes": brief summary of edit choices (or null)
+- "skip_recommended": true or false
+- "skip_reason": short reason when skip_recommended is true (or null)`;
 
 export const DEFAULT_THUMBNAIL_SYSTEM_PROMPT_PT = `Crie uma capa profissional em formato 16:9 para YouTube baseada no frame de referência anexado.
 Mantenha a fisionomia e a cena real com aparência sóbria, jornalística e institucional.
@@ -160,10 +166,10 @@ export const DEFAULT_CONFIG: AppConfig = {
     notify_on_edit_start: true,
     focus_window_on_record_end: false,
     pre_upload_health_check: true,
-    disk_guard_min_gb: 10,
-    max_app_storage_gb: 0,
-    max_app_storage_action: 'warn',
-    retention_days_after_upload: 0,
+    disk_guard_min_gb: 15,
+    max_app_storage_gb: 100,
+    max_app_storage_action: 'cleanup_uploaded',
+    retention_days_after_upload: 14,
     inbox_dir: null,
     delete_local_after_upload: false,
     review_before_publish: false,
@@ -196,15 +202,17 @@ export const DEFAULT_CONFIG: AppConfig = {
     analyze_audio: false,
     thumbnail_enhance: true,
     thumbnail_badge: false,
+    daily_token_limit: 0,
+    daily_request_limit: 0,
     system_prompt: DEFAULT_SYSTEM_PROMPT_PT
   },
   editing: {
-    preset: 'none',
+    preset: 'basic',
     game_editing_preset: null,
     trim_silence_edges: true,
     cut_middle_pauses: false,
-    cut_afk_freeze: false,
-    afk_min_secs: 120,
+    cut_afk_freeze: true,
+    afk_min_secs: 60,
     use_hw_accel: true,
     max_cpu_threads: 0,
     silence_noise_db: -35,
