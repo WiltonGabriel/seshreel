@@ -4,6 +4,24 @@ Todas as mudanças relevantes do **SeshReel** são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto adota [Semantic Versioning](https://semver.org/lang/pt-BR/) (`MAJOR.MINOR.PATCH`, com pré-releases `-alpha.N`, `-beta.N`, `-rc.N`).
 
+## [0.1.0-beta.9] - 2026-12-27
+
+### Desktop (Linux e Windows)
+- **Visibilidade de finalização/merge e vídeos no disco:** novo card `FinalizingRecordingCard` mostrando progresso durante o fechamento/junção de partes, além da seção dedicada `UnuploadedDiskVideosSection` na Fila com sugestões de merge e ações em lote (`/api/recovery/merge`, abrir e excluir).
+- **Edição básica padrão focada em AFK:** preset básico agora ativa apenas `cut_afk_freeze: true` (`afk_min_secs: 60`), mantendo `trim_silence_edges: false` e `normalize_audio: false` por padrão. Novo resumo de cortes AFK (`afk_cuts_count` e `afk_removed_secs`) exibido nos cards da Fila e de Concluídos hoje (`show_afk_trim_summary`).
+- **Indicador global de gravação, guarda de inatividade e lembrete de sessão longa:** novo `GlobalRecordingBanner`, pontos de status no dock e título dinâmico da janela enquanto grava. Adicionados guarda de inatividade do sistema (`afk_guard_enabled`, `afk_guard_mins`, `afk_guard_action: notify | stop` via Mutter/FreeDesktop D-Bus, `xprintidle` ou Win32 `GetLastInputInfo`) e lembrete de gravação longa (`long_recording_reminder_enabled`, `long_recording_reminder_mins`), todos configuráveis em Ajustes.
+- **Nova UI/UX de Ajustes:** menu lateral agrupado em **Captura e Fluxo**, **Edição e Publicação** e **Sistema** (`SettingsSidebar.svelte`), busca instantânea com salto direto para a seção (`settingsIndex.ts`), cards padronizados (`SettingsCard.svelte`), opções avançadas recolhíveis e barra fixa de salvar/descartar (`SettingsSaveBar.svelte`).
+- **Organização SRP e documentação:** refatoração ampla de módulos Rust e componentes Svelte seguindo responsabilidade única e adição do `AGENTS.md` com os princípios de engenharia do projeto.
+
+### Android (`io.seshreel.mobile`)
+- **Qualidade estática:** correção do alerta CodeQL (`java/constant-comparison`) em `QuotaRepository.kt` retornando valores imutáveis em `loadAiSummaryFromDb()`.
+
+### Segurança, Qualidade e CI/CD
+- **GitHub Actions:** adicionado `cargo clippy --workspace --all-targets -- -D warnings` e checagem automática de sincronização de versões (`scripts/check-versions.sh`) no CI, cancelamento de execuções duplicadas (`concurrency`), novo workflow semanal `Security Audit` (`cargo audit` e `npm audit`) e workflow `Dependabot Auto-Merge` para atualizações minor/patch aprovadas pelo CI.
+- **Código limpo:** correção de todos os 15 avisos do Clippy no workspace Rust.
+- **Repositório GitHub:** habilitação de Private Vulnerability Reporting, auto-merge e exclusão automática de branches após merge.
+- **Dependências atualizadas:** mesclados os PRs verdes do Dependabot #29 (`svelte 5.63.0` e `svelte-check`) e #30 (`tokio 1.55.0`, `thiserror`, `uuid`, `zip`).
+
 ## [0.1.0-beta.8] - 2026-12-26
 
 ### Desktop (Linux e Windows)
