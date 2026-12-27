@@ -1,6 +1,7 @@
 use std::path::Path;
 
 /// Builds the XDG autostart `.desktop` entry contents for Linux desktops.
+#[cfg(any(target_os = "linux", test))]
 pub fn build_linux_desktop_entry(exe_path: &Path) -> String {
     let exe = exe_path.display();
     format!(
