@@ -25,6 +25,14 @@ Sempre mantenha a mesma versão em:
 4. `android/app/build.gradle.kts` (`versionName` e incremento de `versionCode`)
 5. `CHANGELOG.md`
 
+## Checklist obrigatório antes de cada release
+
+Antes de publicar uma nova tag ou atualizar o aplicativo local:
+
+1. **Pull Requests:** confirme que não há PRs abertos pendentes (`gh pr list --state open`). Mescle os PRs verdes do Dependabot e trate/feche os incompatíveis.
+2. **Security & Quality:** confirme **0 alertas abertos** em CodeQL (`code-scanning`), Dependabot alerts e Secret Scanning.
+3. **Validação local:** execute `bash scripts/check-versions.sh`, `npm --prefix web run check && npm --prefix web run build`, `cargo clippy --workspace --all-targets -- -D warnings` e `cargo test --workspace`.
+
 ## Como publicar uma nova versão
 
 A compilação dos binários de **Linux**, **Windows** e **Android** acontece automaticamente no **GitHub Actions** (sem precisar compilar tudo na máquina local):

@@ -14,8 +14,10 @@ Tanto no Desktop quanto no Android, a exportação de diagnóstico inclui apenas
 
 Este repositório utiliza:
 - **CodeQL Security & Quality** (varredura estática em Rust, TypeScript/JavaScript, Kotlin e GitHub Actions).
-- **Dependabot** semanal para Cargo, npm, Gradle e GitHub Actions.
+- **Security Audit** semanal (`cargo audit` para Rust e `npm audit` para o frontend).
+- **Dependabot** semanal para Cargo, npm, Gradle e GitHub Actions (com auto-merge para atualizações minor/patch que passarem no CI).
 - **Secret Scanning & Push Protection** para bloquear envio acidental de credenciais.
+- **Private Vulnerability Reporting** para relato confidencial de falhas.
 
 ## Como reportar vulnerabilidades
 
