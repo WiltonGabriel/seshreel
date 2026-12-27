@@ -71,6 +71,7 @@ pub fn system_idle_secs() -> Option<u64> {
     #[cfg(target_os = "windows")]
     {
         #[repr(C)]
+        #[allow(clippy::upper_case_acronyms)]
         struct LASTINPUTINFO {
             cb_size: u32,
             dw_time: u32,
