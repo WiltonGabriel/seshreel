@@ -4,6 +4,17 @@ Todas as mudanças relevantes do **SeshReel** são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto adota [Semantic Versioning](https://semver.org/lang/pt-BR/) (`MAJOR.MINOR.PATCH`, com pré-releases `-alpha.N`, `-beta.N`, `-rc.N`).
 
+## [0.1.0-beta.8] - 2026-12-26
+
+### Desktop (Linux e Windows)
+- **Resiliência do OBS Studio:** limpeza automática de arquivos `.sentinel/run_*` órfãos antes de abrir o OBS e após encerramento forçado (evitando bloqueio no diálogo de Modo de Segurança do OBS 33+), flag `--disable-missing-files-check`, timeout de conexão WebSocket elevado para **30s** com **1 nova tentativa automática** em gravações e notificação desktop/webhook imediata se a gravação falhar ao iniciar.
+- **Limites padrão de armazenamento seguros:** teto padrão do app definido em **100 GB** com ação `cleanup_uploaded` (limpeza automática apenas de vídeos já confirmados no YouTube), retenção padrão de **14 dias** após upload, guarda mínima de disco em **15 GB**, medição automática da pasta padrão `Vídeos/SeshReel`, notificação ao atingir 80%/100% do teto e prioridade imediata para `delete_local_after_upload`.
+- **Cota e ledger de uso de IA:** nova migração `0006_ai_usage_ledger.sql` (`ai_usage_ledger`), acompanhamento de tokens e chamadas por provedor e limites diários configuráveis em **Cota** (`QuotaView.svelte`).
+- **Controle manual por etapa na Fila e aba Concluídos hoje:** aprovação manual separada antes da edição e antes do envio ao YouTube, botão **Ver vídeo bruto** em todas as etapas, aba de concluídos no dia, pausar/retomar na fila e corte AFK/tela de loading aprimorado no preset básico.
+
+### Android (`io.seshreel.mobile`)
+- **Cota de IA e controle por etapa na Fila:** paridade com o ledger de uso de IA em `QuotaScreen.kt` / `QuotaRepository.kt`, controles manuais de aprovação e resumo diário em `QueueScreen.kt`.
+
 ## [0.1.0-beta.7] - 2026-12-25
 
 ### Desktop (Linux e Windows)
