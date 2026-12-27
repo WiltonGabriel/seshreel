@@ -29,9 +29,9 @@ updates:
           - "minor"
           - "patch"
     ignore:
-      # svelte-check only has experimental TypeScript 7 support right now.
+      # svelte-check does not cleanly support TypeScript 6/7 yet.
       - dependency-name: "typescript"
-        versions: [">=7.0.0"]
+        versions: [">=6.0.0"]
     labels:
       - "dependencies"
       - "frontend"
@@ -52,6 +52,11 @@ updates:
         versions: [">=2.2.0"]
       - dependency-name: "org.jetbrains.kotlin.plugin.compose"
         versions: [">=2.2.0"]
+      # Require newer AGP/compileSdk than current AGP 8.9.1 / compileSdk 36.
+      - dependency-name: "androidx.core:core-ktx"
+        versions: [">=1.17.0"]
+      - dependency-name: "androidx.browser:browser"
+        versions: [">=1.9.0"]
     labels:
       - "dependencies"
       - "android"

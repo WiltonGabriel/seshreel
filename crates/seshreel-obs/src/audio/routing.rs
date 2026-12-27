@@ -1,3 +1,4 @@
+#[cfg(target_os = "linux")]
 use super::SESHREEL_SINK_NAME;
 
 const IGNORED_AUDIO_APPS: &[&str] = &[

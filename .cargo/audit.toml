@@ -1,0 +1,6 @@
+[advisories]
+ignore = [
+    # Transitive via keyring 3.x -> secret-service 4.0.0 (Linux D-Bus desktop keyring, not exposed over network).
+    # No stable keyring release uses zbus 6.9+ yet; revisit when keyring 4+/5+ stabilizes.
+    "RUSTSEC-2026-0724",
+]

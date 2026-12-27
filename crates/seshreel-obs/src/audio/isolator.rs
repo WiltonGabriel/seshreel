@@ -1,3 +1,4 @@
+#[cfg(target_os = "linux")]
 use super::{SESHREEL_MONITOR_SOURCE, SESHREEL_SINK_NAME};
 use seshreel_core::AppError;
 

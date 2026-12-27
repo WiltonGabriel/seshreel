@@ -1,3 +1,4 @@
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
 /// Parses a `dbus-send --print-reply` output line containing `uint64 <ms>` or `uint32 <secs>`

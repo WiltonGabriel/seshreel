@@ -46,9 +46,9 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
 tracing-appender = "0.2"
 directories = "6"
-rusqlite = { version = "0.34", features = ["bundled", "chrono"] }
+rusqlite = { version = "0.43", features = ["bundled", "chrono"] }
 r2d2 = "0.8"
-r2d2_sqlite = "0.27"
+r2d2_sqlite = "0.38"
 keyring = "3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 obws = "0.14"
