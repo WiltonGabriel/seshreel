@@ -3,6 +3,8 @@
 mod autostart;
 mod commands;
 mod tray;
+mod tray_status;
+mod watchers;
 
 use commands::DesktopState;
 use seshreel_core::AppPaths;
@@ -10,10 +12,8 @@ use seshreel_db::Database;
 use seshreel_logging::init_logging;
 use seshreel_pipeline::SessionCoordinator;
 use seshreel_secrets::CompositeSecretStore;
-use seshreel_watcher::{InboxVideoEvent, WatcherEvent, spawn_inbox_watcher, spawn_process_watcher};
 use seshreel_web::{CoordinatorHandle, WebState, build_router};
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{Emitter, Manager, WindowEvent};
@@ -95,73 +95,20 @@ async fn main() {
     let _disk_guard = coordinator.clone().spawn_disk_guard_loop();
     let _auto_exit = coordinator.clone().spawn_auto_exit_loop();
     let _obs_watchdog = coordinator.clone().spawn_obs_watchdog_loop();
+    let _recording_guards = coordinator.clone().spawn_recording_guards_loop();
     let mut shutdown_rx = coordinator.subscribe_shutdown();
 
-    // Passive process watcher (zero injection).
-    let (watch_tx, mut watch_rx) = mpsc::channel::<WatcherEvent>(32);
-    let db_for_watcher = db.clone();
-    let _watcher_task = spawn_process_watcher(
-        move || db_for_watcher.games().list().unwrap_or_default(),
-        Duration::from_secs(cfg.rules.watcher_poll_secs.max(1)),
-        Duration::from_secs(cfg.rules.watcher_exit_debounce_secs.max(1)),
-        watch_tx,
+    let _watcher_task = watchers::spawn_game_watcher(
+        db.clone(),
+        coordinator.clone(),
+        cfg.rules.watcher_poll_secs,
+        cfg.rules.watcher_exit_debounce_secs,
     );
-
-    let coord_for_watcher = coordinator.clone();
-    tokio::spawn(async move {
-        while let Some(ev) = watch_rx.recv().await {
-            coord_for_watcher.handle_watcher_event(ev).await;
-        }
-    });
-
-    // Optional watched inbox folder for automatic video ingestion (Creator/Both modes).
-    let (inbox_tx, mut inbox_rx) = mpsc::channel::<InboxVideoEvent>(16);
-    let db_for_inbox = db.clone();
-    let _inbox_task = spawn_inbox_watcher(
-        move || {
-            db_for_inbox
-                .settings()
-                .load_config()
-                .ok()
-                .and_then(|c| c.rules.inbox_dir)
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from)
-        },
-        Duration::from_secs(4),
-        inbox_tx,
+    let _inbox_task = watchers::spawn_inbox_ingestion_watcher(
+        db.clone(),
+        coordinator.clone(),
+        paths.data_dir.clone(),
     );
-    let coord_for_inbox = coordinator.clone();
-    let db_for_inbox_guard = db.clone();
-    let data_dir_for_inbox = paths.data_dir.clone();
-    tokio::spawn(async move {
-        while let Some(ev) = inbox_rx.recv().await {
-            let path_str = ev.file_path.display().to_string();
-            if db_for_inbox_guard
-                .episodes()
-                .exists_by_source_path(&path_str)
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            if coord_for_inbox.live_status().await.active {
-                let cfg = db_for_inbox_guard.settings().load_config().unwrap_or_default();
-                let out_dir = seshreel_pipeline::resolve_output_dir(&cfg, &data_dir_for_inbox);
-                if ev.file_path.starts_with(&out_dir) {
-                    continue;
-                }
-            }
-            let _ = coord_for_inbox
-                .import_video_path(
-                    ev.file_path,
-                    seshreel_core::ImportVideoOptions {
-                        copy_into_imports: true,
-                        ..Default::default()
-                    },
-                )
-                .await;
-        }
-    });
 
     // Keep the local 127.0.0.1 hook server running so `seshreel run --game -- %command%` works seamlessly.
     let hook_state = WebState {
@@ -186,7 +133,7 @@ async fn main() {
     };
 
     let start_minimized = launch_minimized_arg || cfg.ui.start_minimized;
-    let tray_ok = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let tray_ok = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let tray_ok_setup = tray_ok.clone();
 
     tauri::Builder::default()
@@ -232,6 +179,9 @@ async fn main() {
             commands::install_ffmpeg,
             commands::import_video,
             commands::scan_recoverable_recordings,
+            commands::open_recoverable_file,
+            commands::delete_recoverable_file,
+            commands::merge_recoverable_recordings,
             commands::cleanup_uploaded_files,
             commands::get_youtube_status,
             commands::save_youtube_credentials,
@@ -253,47 +203,7 @@ async fn main() {
             }
 
             if let Some(tray) = tray_handle {
-                let tooltip_app = app.handle().clone();
-                tokio::spawn(async move {
-                    let mut ticker = tokio::time::interval(Duration::from_secs(3));
-                    loop {
-                        ticker.tick().await;
-                        let Some(state) = tooltip_app.try_state::<DesktopState>() else {
-                            continue;
-                        };
-                        let live = state.coordinator.live_status().await;
-                        let label = if live.active {
-                            format!(
-                                "SeshReel — Gravando {}",
-                                live.game_name.as_deref().unwrap_or("sessão")
-                            )
-                        } else if let Some(secs) = live.pending_start_in_secs {
-                            format!("SeshReel — Iniciando gravação ({secs}s)")
-                        } else {
-                            let progress = state.coordinator.episode_progress_map().await;
-                            if let Some(p) = progress.values().next() {
-                                if p.awaiting_confirmation {
-                                    "SeshReel — Aguardando confirmação para editar".to_string()
-                                } else if let Some(rem) = p.wait_remaining_secs {
-                                    format!("SeshReel — Edição em {rem}s")
-                                } else if p.stage == "uploading" {
-                                    format!("SeshReel — Enviando {:.0}%", p.percent)
-                                } else if p.paused_by_game || p.paused_by_user {
-                                    "SeshReel — Edição pausada".to_string()
-                                } else if p.stage == "editing" || p.stage == "subtitling" {
-                                    format!("SeshReel — Editando {:.0}%", p.percent)
-                                } else {
-                                    "SeshReel — Processando...".to_string()
-                                }
-                            } else if !live.recording_enabled {
-                                "SeshReel — Desligado (não grava)".to_string()
-                            } else {
-                                "SeshReel — Pronto".to_string()
-                            }
-                        };
-                        let _ = tray.set_tooltip(Some(label));
-                    }
-                });
+                tray_status::spawn_tray_tooltip_loop(app.handle().clone(), tray);
             }
 
             if start_minimized

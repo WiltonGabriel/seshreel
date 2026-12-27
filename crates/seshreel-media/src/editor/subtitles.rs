@@ -1,7 +1,7 @@
 use crate::editor::progress::{
     FfmpegRunHooks, build_low_priority_ffmpeg_command, run_ffmpeg_streaming,
 };
-use crate::editor::render::effective_cpu_threads;
+use crate::editor::hw_encoder::effective_cpu_threads;
 use crate::installer::resolve_media_binary;
 use seshreel_core::AppError;
 use std::path::{Path, PathBuf};

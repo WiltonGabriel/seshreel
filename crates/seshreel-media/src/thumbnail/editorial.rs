@@ -108,6 +108,7 @@ pub fn apply_editorial_scrim(img: &mut RgbaImage, accent_hex: &str, bg_hex: &str
 
 /// Renders editorial typography over an already-scrimmed image using FFmpeg `drawtext`,
 /// returning `true` on success. Falls back gracefully if TTF/drawtext is unavailable.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_editorial_text_ffmpeg(
     input_png: &Path,
     output_png: &Path,

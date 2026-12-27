@@ -3,6 +3,7 @@ pub mod hooks;
 pub mod import;
 pub mod logs;
 pub mod queue;
+pub mod recovery;
 pub mod settings;
 pub mod system;
 pub mod youtube;

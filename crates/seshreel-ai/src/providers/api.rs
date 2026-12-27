@@ -1,5 +1,6 @@
 use crate::parser::parse_ai_response;
 use crate::prompt::build_user_prompt;
+use crate::providers::api_helpers::{map_http_status, parse_gemini_usage, parse_openai_usage};
 use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -10,10 +11,6 @@ use seshreel_core::{
     ErrorModule,
 };
 use std::time::{Duration, Instant};
-
-fn estimate_tokens(text: &str) -> u64 {
-    (text.chars().count() as u64).div_ceil(4)
-}
 
 /// Remote/local HTTP API driver supporting Gemini API, OpenAI-compatible APIs, and Ollama.
 pub struct ApiAiProvider {
@@ -117,13 +114,13 @@ impl ApiAiProvider {
             .send()
             .await
             .map_err(|e| {
-            AppError::new(
-                ErrorModule::Ai,
-                "ai_network_error",
-                format!("Falha de rede ao chamar Gemini API: {e}"),
-                "Verifique sua conexão com a internet e o URL base em Ajustes > IA.",
-            )
-        })?;
+                AppError::new(
+                    ErrorModule::Ai,
+                    "ai_network_error",
+                    format!("Falha de rede ao chamar Gemini API: {e}"),
+                    "Verifique sua conexão com a internet e o URL base em Ajustes > IA.",
+                )
+            })?;
 
         let status = res.status();
         let text = res.text().await.unwrap_or_default();
@@ -145,7 +142,10 @@ impl ApiAiProvider {
             .and_then(|parts| {
                 parts
                     .iter()
-                    .find(|p| p.get("thought").and_then(|v| v.as_bool()) != Some(true) && p.get("text").is_some())
+                    .find(|p| {
+                        p.get("thought").and_then(|v| v.as_bool()) != Some(true)
+                            && p.get("text").is_some()
+                    })
                     .or_else(|| parts.iter().find(|p| p.get("text").is_some()))
             })
             .and_then(|p| p["text"].as_str())
@@ -159,32 +159,7 @@ impl ApiAiProvider {
                 )
             })?;
 
-        let usage = if let Some(meta) = json.get("usageMetadata") {
-            let input_tokens = meta["promptTokenCount"].as_u64().unwrap_or(0);
-            let output_tokens = meta["candidatesTokenCount"]
-                .as_u64()
-                .unwrap_or(0)
-                .saturating_add(meta["thoughtsTokenCount"].as_u64().unwrap_or(0));
-            let total_tokens = meta["totalTokenCount"]
-                .as_u64()
-                .unwrap_or_else(|| input_tokens.saturating_add(output_tokens));
-            AiUsageMetrics {
-                input_tokens,
-                output_tokens,
-                total_tokens,
-                is_estimated: false,
-            }
-        } else {
-            let input_tokens = estimate_tokens(system_prompt) + estimate_tokens(user_prompt);
-            let output_tokens = estimate_tokens(&raw_text);
-            AiUsageMetrics {
-                input_tokens,
-                output_tokens,
-                total_tokens: input_tokens + output_tokens,
-                is_estimated: true,
-            }
-        };
-
+        let usage = parse_gemini_usage(&json, system_prompt, user_prompt, &raw_text);
         Ok((raw_text, usage))
     }
 
@@ -259,29 +234,7 @@ impl ApiAiProvider {
                 )
             })?;
 
-        let usage = if let Some(u) = json.get("usage") {
-            let input_tokens = u["prompt_tokens"].as_u64().unwrap_or(0);
-            let output_tokens = u["completion_tokens"].as_u64().unwrap_or(0);
-            let total_tokens = u["total_tokens"]
-                .as_u64()
-                .unwrap_or_else(|| input_tokens.saturating_add(output_tokens));
-            AiUsageMetrics {
-                input_tokens,
-                output_tokens,
-                total_tokens,
-                is_estimated: false,
-            }
-        } else {
-            let input_tokens = estimate_tokens(system_prompt) + estimate_tokens(user_prompt);
-            let output_tokens = estimate_tokens(&raw_text);
-            AiUsageMetrics {
-                input_tokens,
-                output_tokens,
-                total_tokens: input_tokens + output_tokens,
-                is_estimated: true,
-            }
-        };
-
+        let usage = parse_openai_usage(&json, system_prompt, user_prompt, &raw_text);
         Ok((raw_text, usage))
     }
 
@@ -343,13 +296,13 @@ impl ApiAiProvider {
                 .send()
                 .await
                 .map_err(|e| {
-                AppError::new(
-                    ErrorModule::Ai,
-                    "ai_models_network_error",
-                    format!("Falha ao consultar modelos Gemini: {e}"),
-                    "Verifique sua conexão com a internet.",
-                )
-            })?;
+                    AppError::new(
+                        ErrorModule::Ai,
+                        "ai_models_network_error",
+                        format!("Falha ao consultar modelos Gemini: {e}"),
+                        "Verifique sua conexão com a internet.",
+                    )
+                })?;
             let status = res.status();
             let text = res.text().await.unwrap_or_default();
             if !status.is_success() {
@@ -413,44 +366,10 @@ impl ApiAiProvider {
     }
 }
 
-fn map_http_status(code: u16, body: &str) -> AppError {
-    let snippet: String = body.chars().take(180).collect();
-    match code {
-        401 | 403 => AppError::new(
-            ErrorModule::Ai,
-            "ai_invalid_key",
-            format!("Chave de API rejeitada (HTTP {code}): {snippet}"),
-            "Verifique e salve novamente sua chave de API em Ajustes > IA.",
-        ),
-        404 => AppError::new(
-            ErrorModule::Ai,
-            "ai_model_not_found",
-            format!("Modelo ou endpoint não encontrado (HTTP 404): {snippet}"),
-            "Confirme o nome do modelo (ex: gemini-2.5-flash) e a URL base.",
-        ),
-        429 => AppError::new(
-            ErrorModule::Ai,
-            "ai_rate_limited",
-            format!("Limite de requisições atingido (HTTP 429): {snippet}"),
-            "Aguarde alguns instantes ou verifique a cota da sua conta de IA.",
-        ),
-        _ => AppError::new(
-            ErrorModule::Ai,
-            "ai_http_error",
-            format!("Erro HTTP {code} da API de IA: {snippet}"),
-            "Verifique o status do provedor de IA e tente novamente.",
-        ),
-    }
-}
-
 #[async_trait]
 impl AiProvider for ApiAiProvider {
     fn name(&self) -> &str {
-        if self.is_gemini() {
-            "gemini"
-        } else {
-            "api"
-        }
+        if self.is_gemini() { "gemini" } else { "api" }
     }
 
     async fn generate_metadata(&self, req: AiGenerateRequest) -> Result<AiGenerateResponse, AppError> {

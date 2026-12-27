@@ -1,7 +1,9 @@
+use crate::editor::progress::{
+    FfmpegRunHooks, build_low_priority_ffmpeg_command, run_ffmpeg_streaming,
+};
 use crate::installer::resolve_media_binary;
 use seshreel_core::{AppError, ErrorModule};
 use std::path::{Path, PathBuf};
-use tokio::process::Command;
 
 /// Returns true when the trailing segment of a multi-segment session is short enough
 /// to be merged back into the previous segment.
@@ -14,6 +16,17 @@ pub fn should_merge_tail(last_duration_secs: f64, threshold_mins: u32) -> bool {
 
 /// Losslessly concatenates segments using `ffmpeg -f concat -c copy` (zero re-encoding).
 pub async fn concat_segments(segments: &[PathBuf], output: &Path) -> Result<(), AppError> {
+    concat_segments_with_hooks(segments, output, 0.0, None).await
+}
+
+/// Losslessly concatenates segments using `ffmpeg -f concat -c copy` with streaming progress,
+/// logs, PID callback, and cancellation support.
+pub async fn concat_segments_with_hooks(
+    segments: &[PathBuf],
+    output: &Path,
+    total_duration_secs: f64,
+    hooks: Option<&FfmpegRunHooks>,
+) -> Result<(), AppError> {
     if segments.len() < 2 {
         return Err(AppError::new(
             ErrorModule::Ffmpeg,
@@ -47,41 +60,41 @@ pub async fn concat_segments(segments: &[PathBuf], output: &Path) -> Result<(), 
         )
     })?;
 
-    let status = Command::new(resolve_media_binary("ffmpeg", None))
-        .args(["-y", "-fflags", "+genpts", "-f", "concat", "-safe", "0", "-i"])
-        .arg(&list_path)
-        .args(["-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart"])
-        .arg(output)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .await
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&list_path);
-            AppError::new(
-                ErrorModule::Ffmpeg,
-                "ffmpeg_missing",
-                format!("Falha ao executar ffmpeg para unir segmentos: {e}"),
-                "Instale o FFmpeg e confirme que está no PATH.",
-            )
-        })?;
+    let ffmpeg_bin = resolve_media_binary("ffmpeg", None);
+    let ffmpeg_str = ffmpeg_bin.to_string_lossy().to_string();
+    let mut cmd = build_low_priority_ffmpeg_command(&ffmpeg_str);
+    cmd.args([
+        "-y",
+        "-hide_banner",
+        "-nostats",
+        "-v",
+        "warning",
+        "-fflags",
+        "+genpts",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-progress",
+        "pipe:1",
+        "-i",
+    ])
+    .arg(&list_path)
+    .args([
+        "-c",
+        "copy",
+        "-avoid_negative_ts",
+        "make_zero",
+        "-movflags",
+        "+faststart",
+    ])
+    .arg(output);
 
+    let run_res = run_ffmpeg_streaming(&mut cmd, total_duration_secs, hooks).await;
     let _ = std::fs::remove_file(&list_path);
+    run_res?;
 
-    if !status.status.success() {
-        let stderr = String::from_utf8_lossy(&status.stderr);
-        return Err(AppError::new(
-            ErrorModule::Ffmpeg,
-            "concat_failed",
-            format!("FFmpeg falhou ao unir segmentos: {}", stderr.chars().take(240).collect::<String>()),
-            "Verifique se todos os segmentos possuem o mesmo codec e resolução.",
-        ));
-    }
-
-    let valid_size = output
-        .metadata()
-        .map(|m| m.len() > 0)
-        .unwrap_or(false);
+    let valid_size = output.metadata().map(|m| m.len() > 0).unwrap_or(false);
     if !valid_size {
         return Err(AppError::new(
             ErrorModule::Ffmpeg,

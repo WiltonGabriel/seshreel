@@ -164,17 +164,18 @@ pub async fn ensure_game_capture_scene(
             .filter(|s| !s.is_empty())
             .unwrap_or("SeshReel")
             .to_string();
-        if let Ok(cols) = client.scene_collections().list().await {
-            if !cols.current.eq_ignore_ascii_case(&col_name) {
-                let exists = cols
-                    .collections
-                    .iter()
-                    .any(|c| c.eq_ignore_ascii_case(&col_name));
-                let switch_res = if exists {
-                    client.scene_collections().set_current(&col_name).await
-                } else {
-                    client.scene_collections().create(&col_name).await
-                };
+        if let Ok(cols) = client.scene_collections().list().await
+            && !cols.current.eq_ignore_ascii_case(&col_name)
+        {
+            let exists = cols
+                .collections
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(&col_name));
+            let switch_res = if exists {
+                client.scene_collections().set_current(&col_name).await
+            } else {
+                client.scene_collections().create(&col_name).await
+            };
                 match switch_res {
                     Ok(()) => {
                         tracing::info!(
@@ -191,7 +192,6 @@ pub async fn ensure_game_capture_scene(
                         );
                     }
                 }
-            }
         }
     }
 

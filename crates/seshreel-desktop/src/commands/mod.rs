@@ -1,11 +1,13 @@
 mod games;
 mod queue;
+mod recovery;
 mod settings;
 mod system;
 mod youtube;
 
 pub use games::*;
 pub use queue::*;
+pub use recovery::*;
 pub use settings::*;
 pub use system::*;
 pub use youtube::*;

@@ -36,6 +36,23 @@ fn default_true() -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FinalizingStatus {
+    pub session_id: String,
+    pub game_id: i64,
+    pub game_name: String,
+    pub stage: String, // "flushing_obs" | "probing" | "merging" | "queueing"
+    pub detail: String,
+    pub segment_count: usize,
+    #[serde(default)]
+    pub percent: Option<f32>,
+    #[serde(default)]
+    pub speed: Option<String>,
+    pub output_size_bytes: u64,
+    pub total_source_bytes: u64,
+    pub started_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveRecordingStatus {
     pub active: bool,
     #[serde(default = "default_true")]
@@ -55,6 +72,8 @@ pub struct LiveRecordingStatus {
     pub pending_start_in_secs: Option<u64>,
     #[serde(default)]
     pub pending_game_name: Option<String>,
+    #[serde(default)]
+    pub finalizing: Option<FinalizingStatus>,
 }
 
 impl Default for LiveRecordingStatus {
@@ -75,6 +94,7 @@ impl Default for LiveRecordingStatus {
             obs_connected: false,
             pending_start_in_secs: None,
             pending_game_name: None,
+            finalizing: None,
         }
     }
 }
@@ -144,4 +164,10 @@ pub struct RecoverableRecording {
     pub modified_at: String,
     pub suggested_game_id: Option<i64>,
     pub suggested_game_name: Option<String>,
+    #[serde(default)]
+    pub duration_secs: Option<f64>,
+    #[serde(default)]
+    pub merge_group_id: Option<String>,
+    #[serde(default)]
+    pub merge_reason: Option<String>,
 }

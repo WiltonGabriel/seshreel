@@ -93,6 +93,18 @@ pub fn build_router(state: WebState) -> Router {
             get(routes::queue::scan_recoverable_recordings),
         )
         .route(
+            "/api/recovery/open",
+            post(routes::recovery::open_recoverable_file),
+        )
+        .route(
+            "/api/recovery/delete",
+            post(routes::recovery::delete_recoverable_file),
+        )
+        .route(
+            "/api/recovery/merge",
+            post(routes::recovery::merge_recoverable_recordings),
+        )
+        .route(
             "/api/logs",
             get(routes::logs::get_logs).delete(routes::logs::clear_logs),
         )

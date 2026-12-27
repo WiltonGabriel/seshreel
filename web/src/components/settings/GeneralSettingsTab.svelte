@@ -71,7 +71,11 @@
     } else {
       draft.ai.analyze_audio = false;
       draft.ai.system_prompt = defaultSystemPromptFor(resolvedLang);
-      draft.editing.preset = 'none';
+      draft.editing.preset = 'basic';
+      draft.editing.cut_afk_freeze = true;
+      draft.editing.afk_min_secs = 60;
+      draft.editing.trim_silence_edges = false;
+      draft.editing.normalize_audio = false;
       draft.thumbnail.style = 'clean';
     }
     onAppliedModeDefaults();
@@ -84,7 +88,7 @@
   }
 </script>
 
-<div class="grid gap-3">
+<div id="sec-mode" class="grid gap-3 scroll-mt-6">
   <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
     Modo de uso
   </span>
@@ -122,7 +126,7 @@
   </div>
 </div>
 
-<div class="grid gap-3">
+<div id="sec-appearance" class="grid gap-3 scroll-mt-6">
   <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
     {t.settings.theme}
   </span>
@@ -146,7 +150,7 @@
   </div>
 </div>
 
-<div class="grid gap-3">
+<div id="sec-language" class="grid gap-3 scroll-mt-6">
   <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
     {t.settings.language}
   </span>
@@ -167,7 +171,7 @@
   </div>
 </div>
 
-<div class="grid gap-3">
+<div id="sec-lifecycle" class="grid gap-3 scroll-mt-6">
   <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
     Execução e ciclo de vida
   </span>
@@ -293,7 +297,7 @@
   </ConfirmButton>
 </div>
 
-<div class="flex flex-col gap-2.5 rounded-2xl p-5" style="background: var(--sr-surface-low); border: 1px solid var(--sr-border)">
+<div id="sec-steam" class="flex flex-col gap-2.5 rounded-2xl p-5 scroll-mt-6" style="background: var(--sr-surface-low); border: 1px solid var(--sr-border)">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
       Steam (inicia o SeshReel e aplica obs-gamecapture automaticamente)

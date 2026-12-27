@@ -17,12 +17,28 @@ pub enum PostRecordEditMode {
     WaitConfirmation,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AfkRecordingAction {
+    #[default]
+    Notify,
+    Stop,
+}
+
 fn default_start_delay_secs() -> u32 {
     10
 }
 
 fn default_edit_start_delay_secs() -> u32 {
     15
+}
+
+fn default_afk_guard_mins() -> u32 {
+    15
+}
+
+fn default_long_recording_reminder_mins() -> u32 {
+    90
 }
 
 fn default_true() -> bool {
@@ -49,6 +65,16 @@ pub struct RecordingRulesConfig {
     pub focus_window_on_record_end: bool,
     #[serde(default = "default_true")]
     pub pre_upload_health_check: bool,
+    #[serde(default = "default_true")]
+    pub afk_guard_enabled: bool,
+    #[serde(default = "default_afk_guard_mins")]
+    pub afk_guard_mins: u32,
+    #[serde(default)]
+    pub afk_guard_action: AfkRecordingAction,
+    #[serde(default = "default_true")]
+    pub long_recording_reminder_enabled: bool,
+    #[serde(default = "default_long_recording_reminder_mins")]
+    pub long_recording_reminder_mins: u32,
     pub disk_guard_min_gb: u64,
     pub max_app_storage_gb: u64,
     pub max_app_storage_action: StorageLimitAction,
@@ -77,6 +103,11 @@ impl Default for RecordingRulesConfig {
             notify_on_edit_start: true,
             focus_window_on_record_end: false,
             pre_upload_health_check: true,
+            afk_guard_enabled: true,
+            afk_guard_mins: 15,
+            afk_guard_action: AfkRecordingAction::Notify,
+            long_recording_reminder_enabled: true,
+            long_recording_reminder_mins: 90,
             disk_guard_min_gb: 15,
             max_app_storage_gb: 100,
             max_app_storage_action: StorageLimitAction::CleanupUploaded,

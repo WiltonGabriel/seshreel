@@ -1,4 +1,4 @@
-/// Editable default system prompts for metadata, video editing (EDL), and AI thumbnails.
+//! Editable default system prompts for metadata, video editing (EDL), and AI thumbnails.
 
 /// Direct, archival default system prompt in Portuguese (games/apps).
 pub const DEFAULT_SYSTEM_PROMPT: &str = "\

@@ -77,7 +77,7 @@ pub async fn analyze_test_recording(path: &Path) -> Result<MediaVerification, Ap
     let vol_stderr = String::from_utf8_lossy(&vol_out.stderr);
     let max_volume_db = parse_volumedetect_max_db(&vol_stderr);
     let has_audio_stream = max_volume_db.is_some();
-    let audio_silent = max_volume_db.map_or(true, |db| db <= -85.0);
+    let audio_silent = max_volume_db.is_none_or(|db| db <= -85.0);
 
     // 2. Check for black screen via blackdetect
     let black_out = Command::new(&ffmpeg)
@@ -140,7 +140,7 @@ pub async fn quick_health_check_video(path: &Path) -> Result<MediaVerification, 
     let vol_stderr = String::from_utf8_lossy(&vol_out.stderr);
     let max_volume_db = parse_volumedetect_max_db(&vol_stderr);
     let has_audio_stream = max_volume_db.is_some();
-    let audio_silent = max_volume_db.map_or(true, |db| db <= -85.0);
+    let audio_silent = max_volume_db.is_none_or(|db| db <= -85.0);
 
     let mut black_hits = 0usize;
     let mut samples_checked = 0usize;

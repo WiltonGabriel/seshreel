@@ -104,7 +104,7 @@ mod tests {
         assert!(!status.exceeded);
         assert!(!status.warning);
 
-        let unlimited = calculate_app_storage(&[dir.clone()], 0);
+        let unlimited = calculate_app_storage(std::slice::from_ref(&dir), 0);
         assert_eq!(unlimited.max_gb, 0);
         assert!(!unlimited.exceeded);
 

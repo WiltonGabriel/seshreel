@@ -1,11 +1,12 @@
+use super::finalize_guard::{FinalizingCleanupGuard, execute_segment_plans};
 use super::SessionCoordinator;
 use crate::notifications::notify_event;
-use crate::segments::{
-    SegmentPlan, discover_session_files, is_micro_tail_segment, plan_session_segments,
-};
+use crate::segments::{discover_session_files, is_micro_tail_segment, plan_session_segments};
 use chrono::Utc;
-use seshreel_core::{AppError, ObsController, SessionState};
-use seshreel_media::{concat_segments, probe_video_with_retry};
+use seshreel_core::{
+    AppError, EpisodeProcessingOverrides, FinalizingStatus, ObsController, SessionState,
+};
+use seshreel_media::probe_video_with_retry;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -60,6 +61,24 @@ impl SessionCoordinator {
 
         self.session_ended_flag.store(true, Ordering::Release);
 
+        let mut finalizing_guard = FinalizingCleanupGuard::new(
+            self.finalizing.clone(),
+            self.busy_file_paths.clone(),
+            FinalizingStatus {
+                session_id: active.session_id.clone(),
+                game_id: active.game_id,
+                game_name: active.game_name.clone(),
+                stage: "flushing_obs".to_string(),
+                detail: "Encerrando gravação e salvando arquivo no OBS...".to_string(),
+                segment_count: 0,
+                percent: None,
+                speed: None,
+                output_size_bytes: 0,
+                total_source_bytes: 0,
+                started_at: Utc::now().to_rfc3339(),
+            },
+        );
+
         let client = self.obs_client.lock().await.take();
         let output_path = if let Some(c) = client {
             let res = c.stop_record().await.unwrap_or(None);
@@ -80,6 +99,7 @@ impl SessionCoordinator {
             &active.pre_existing_files,
             output_path.as_deref(),
         );
+        finalizing_guard.track_busy(&session_files);
 
         if elapsed < cfg.rules.min_session_discard_secs as i64 {
             for f in &session_files {
@@ -127,6 +147,15 @@ impl SessionCoordinator {
                 .sessions()
                 .finish(&active.session_id, SessionState::Processing, elapsed);
 
+            let seg_count = session_files.len();
+            finalizing_guard.set_stage(
+                "probing",
+                format!("Analisando {seg_count} segmento(s) gravado(s)..."),
+                seg_count,
+                None,
+                0,
+            );
+
             let mut probed: Vec<(PathBuf, f64)> = Vec::new();
             for path in session_files {
                 let dur = probe_video_with_retry(&path, 8, 400)
@@ -151,69 +180,20 @@ impl SessionCoordinator {
 
             let min_tail_keep_secs = (cfg.rules.min_session_discard_secs.min(15)) as f64;
             let plans = plan_session_segments(&probed, cfg.rules.short_tail_merge_mins);
-            let mut final_paths: Vec<PathBuf> = Vec::new();
-            for plan in plans {
-                match plan {
-                    SegmentPlan::Single(p) => final_paths.push(p),
-                    SegmentPlan::MergePair { first, second } => {
-                        let second_dur = probed
-                            .iter()
-                            .find(|(p, _)| p == &second)
-                            .map(|(_, d)| *d)
-                            .unwrap_or(0.0);
-                        let ext = first
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .unwrap_or("mp4");
-                        let stem = first
-                            .file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("merged");
-                        let merged = first.with_file_name(format!("{stem}_merged.{ext}"));
-                        match concat_segments(&[first.clone(), second.clone()], &merged).await {
-                            Ok(()) => {
-                                tracing::info!(
-                                    module = "ffmpeg",
-                                    session_id = %active.session_id,
-                                    "Final curto unido sem re-encodar: {}",
-                                    merged.display()
-                                );
-                                let _ = std::fs::remove_file(&first);
-                                let _ = std::fs::remove_file(&second);
-                                final_paths.push(merged);
-                            }
-                            Err(e) => {
-                                let _ = std::fs::remove_file(&merged);
-                                final_paths.push(first);
-                                if is_micro_tail_segment(second_dur)
-                                    || second_dur < min_tail_keep_secs
-                                {
-                                    let _ = std::fs::remove_file(&second);
-                                    tracing::warn!(
-                                        module = "obs",
-                                        session_id = %active.session_id,
-                                        "Segmento final curto ({second_dur:.1}s) descartado após falha na junção ({}).",
-                                        e.root_cause
-                                    );
-                                } else {
-                                    tracing::warn!(
-                                        module = "ffmpeg",
-                                        session_id = %active.session_id,
-                                        "Junção de final curto falhou ({}); mantendo segmentos separados.",
-                                        e.root_cause
-                                    );
-                                    final_paths.push(second);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            let mut final_paths = execute_segment_plans(
+                &active.session_id,
+                plans,
+                &probed,
+                min_tail_keep_secs,
+                &self.finalizing,
+                &mut finalizing_guard,
+            )
+            .await;
 
             // In multi-segment sessions, never publish a micro/short trailing segment as its own episode.
             if final_paths.len() > 1 {
                 let mut kept = Vec::with_capacity(final_paths.len());
-                for (idx, p) in final_paths.iter().enumerate() {
+                for (idx, (p, merged_count)) in final_paths.iter().enumerate() {
                     let known_dur = probed.iter().find(|(pp, _)| pp == p).map(|(_, d)| *d);
                     let dur = match known_dur {
                         Some(d) => d,
@@ -232,13 +212,21 @@ impl SessionCoordinator {
                             "Clipe final curto ({dur:.1}s) descartado automaticamente para evitar upload vazio."
                         );
                     } else {
-                        kept.push(p.clone());
+                        kept.push((p.clone(), *merged_count));
                     }
                 }
                 if !kept.is_empty() {
                     final_paths = kept;
                 }
             }
+
+            finalizing_guard.set_stage(
+                "queueing",
+                "Adicionando vídeo(s) à fila...",
+                final_paths.len(),
+                None,
+                0,
+            );
 
             let dest_override = self
                 .db
@@ -250,7 +238,7 @@ impl SessionCoordinator {
             let effective_dest = dest_override.unwrap_or(cfg.destination.mode);
 
             let mut episode_ids = Vec::new();
-            for (idx, path) in final_paths.iter().enumerate() {
+            for (idx, (path, merged_parts_count)) in final_paths.iter().enumerate() {
                 let path_str = path.display().to_string();
                 let _ = self
                     .db
@@ -261,12 +249,19 @@ impl SessionCoordinator {
                     .games()
                     .increment_episode_number(active.game_id)
                     .unwrap_or(active.episode_number + idx as i64);
-                if let Ok(ep) = self.db.episodes().create(
+                let overrides = merged_parts_count.map(|count| EpisodeProcessingOverrides {
+                    merged_parts_count: Some(count),
+                    ..EpisodeProcessingOverrides::default()
+                });
+                if let Ok(ep) = self.db.episodes().create_with_overrides(
                     &active.session_id,
                     active.game_id,
                     ep_num,
                     &path_str,
                     effective_dest,
+                    None,
+                    false,
+                    overrides.as_ref(),
                 ) {
                     let size_bytes = std::fs::metadata(path).map(|m| m.len() as i64).unwrap_or(0);
                     let dur_secs = probe_video_with_retry(path, 3, 250)
@@ -293,6 +288,9 @@ impl SessionCoordinator {
                 final_paths.len()
             );
         }
+
+        // Explicitly drop the finalizing guard after episodes are enqueued in DB/registry.
+        drop(finalizing_guard);
 
         self.invalidate_storage_cache().await;
 

@@ -1,4 +1,6 @@
 pub mod afk;
+pub mod filtergraph;
+pub mod hw_encoder;
 pub mod progress;
 pub mod render;
 pub mod silence;
@@ -7,11 +9,11 @@ pub mod subtitles;
 pub use afk::{
     detect_afk_freezes, merge_cut_intervals, merge_cut_intervals_checked, parse_freezedetect_stderr,
 };
-pub use progress::{FfmpegProgressUpdate, FfmpegRunHooks};
-pub use render::{
-    HwEncoder, RenderOutcome, detect_hw_video_encoder, effective_cpu_threads, is_full_video_span,
-    render_edited_video, render_edited_video_with_hooks,
+pub use hw_encoder::{
+    HwEncoder, detect_hw_video_encoder, effective_cpu_threads, is_full_video_span,
 };
+pub use progress::{FfmpegProgressUpdate, FfmpegRunHooks};
+pub use render::{RenderOutcome, render_edited_video, render_edited_video_with_hooks};
 pub use silence::{KeepSegment, build_keep_segments, detect_silences, detect_silences_with_hooks};
 pub use subtitles::{
     burn_subtitles_into_video, burn_subtitles_into_video_with_hooks, escape_subtitles_filter_path,
@@ -40,6 +42,8 @@ pub struct EditOutcome {
     pub segments_kept: usize,
     pub encoder_used: String,
     pub all_static_frozen: bool,
+    pub afk_cuts_count: u32,
+    pub afk_removed_secs: u64,
 }
 
 /// Applies the configured video editing preset (`None`, `Basic`, `Polished`, `AiDirected`).
@@ -111,6 +115,8 @@ pub async fn apply_video_editing_with_freezes_and_hooks(
             segments_kept: 1,
             encoder_used: "Original (sem edição)".to_string(),
             all_static_frozen: false,
+            afk_cuts_count: 0,
+            afk_removed_secs: 0,
         });
     }
 
@@ -170,6 +176,8 @@ pub async fn apply_video_editing_with_freezes_and_hooks(
     };
 
     let all_static_frozen = false;
+    let mut afk_cuts_count: u32 = 0;
+    let mut afk_removed_secs: u64 = 0;
     if cfg.cut_afk_freeze && probe.duration_secs > cfg.afk_min_secs.max(10) as f64 {
         let freezes = if let Some(pre) = precomputed_freezes {
             pre.to_vec()
@@ -193,6 +201,10 @@ pub async fn apply_video_editing_with_freezes_and_hooks(
             detected
         };
         if !freezes.is_empty() {
+            let kept_before: f64 = keep_segments
+                .iter()
+                .map(|s| (s.end - s.start).max(0.0))
+                .sum();
             let (merged, frozen_all) =
                 merge_cut_intervals_checked(probe.duration_secs, &keep_segments, &freezes, 1.0);
             if frozen_all {
@@ -205,7 +217,15 @@ pub async fn apply_video_editing_with_freezes_and_hooks(
                     segments_kept: 0,
                     encoder_used: "Tela estática/AFK detectada".to_string(),
                     all_static_frozen: true,
+                    afk_cuts_count: freezes.len() as u32,
+                    afk_removed_secs: probe.duration_secs.round().max(0.0) as u64,
                 });
+            }
+            let kept_after: f64 = merged.iter().map(|s| (s.end - s.start).max(0.0)).sum();
+            let removed = (kept_before - kept_after).max(0.0).round() as u64;
+            if removed > 0 {
+                afk_cuts_count = freezes.len() as u32;
+                afk_removed_secs = removed;
             }
             if let Some(cb) = hooks.and_then(|h| h.on_log_line.as_ref()) {
                 cb(format!(
@@ -263,6 +283,8 @@ pub async fn apply_video_editing_with_freezes_and_hooks(
         segments_kept: keep_segments.len(),
         encoder_used: rendered.encoder_used,
         all_static_frozen,
+        afk_cuts_count: if rendered.edited { afk_cuts_count } else { 0 },
+        afk_removed_secs: if rendered.edited { afk_removed_secs } else { 0 },
     })
 }
 

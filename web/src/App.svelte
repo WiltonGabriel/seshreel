@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { AlertTriangle, X } from 'lucide-svelte';
-  import { api, subscribeLogs } from './lib/api';
+  import { api, formatTimer, subscribeLogs } from './lib/api';
   import {
     cloneConfig,
     DEFAULT_CONFIG,
@@ -31,6 +31,7 @@
     ThemePreference
   } from './lib/types';
   import BottomDock from './components/common/BottomDock.svelte';
+  import GlobalRecordingBanner from './components/common/GlobalRecordingBanner.svelte';
   import QueueView from './views/QueueView.svelte';
   import GamesView from './views/GamesView.svelte';
   import QuotaView from './views/QuotaView.svelte';
@@ -99,6 +100,17 @@
       }
     }
   }
+
+  $effect(() => {
+    if (recording.active) {
+      document.title = `● REC ${formatTimer(recording.elapsed_secs)} · ${recording.game_name ?? 'Gravando'} - SeshReel`;
+    } else if (recording.finalizing) {
+      const label = recording.finalizing.stage === 'merging' ? 'Unindo partes' : 'Finalizando';
+      document.title = `${label} - SeshReel`;
+    } else {
+      document.title = 'SeshReel';
+    }
+  });
 
   $effect(() => {
     if (activeTab === 'logs') {
@@ -311,6 +323,14 @@
     </main>
   {:else}
     <main class="mx-auto w-full max-w-6xl flex-1 px-6 pt-8 pb-28">
+      {#if activeTab !== 'fila'}
+        <GlobalRecordingBanner
+          {recording}
+          onGoToQueue={() => (activeTab = 'fila')}
+          onStop={stopRecording}
+        />
+      {/if}
+
       {#if actionError}
         <div
           class="mb-4 flex items-center justify-between gap-3 rounded-2xl px-4 py-3 text-xs"
@@ -446,6 +466,8 @@
       appMode={config.mode}
       {t}
       {errorCount}
+      isRecording={recording.active}
+      isFinalizing={!recording.active && recording.finalizing != null}
       onSelect={(tab) => (activeTab = tab)}
     />
   {/if}

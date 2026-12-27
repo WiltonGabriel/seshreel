@@ -8,7 +8,7 @@ pub mod thumbnail;
 pub mod verify;
 
 pub use audio_extract::extract_ai_audio;
-pub use concat::{concat_segments, should_merge_tail};
+pub use concat::{concat_segments, concat_segments_with_hooks, should_merge_tail};
 pub use editor::{
     EditOutcome, FfmpegProgressUpdate, FfmpegRunHooks, HwEncoder, KeepSegment, RenderOutcome,
     apply_video_editing, apply_video_editing_with_freezes_and_hooks,

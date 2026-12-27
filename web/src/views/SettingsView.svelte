@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { AlertTriangle, Check } from 'lucide-svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { api, ApiError } from '../lib/api';
   import { cloneConfig, DEFAULT_CONFIG, defaultSystemPromptFor, isDefaultSystemPrompt } from '../lib/defaults';
   import { resolveLanguage, type LanguagePreference, type ResolvedLang, type TranslationDict } from '../lib/i18n';
+  import { SETTINGS_TABS_META, type SettingsTabId } from '../lib/settingsIndex';
   import type { AppConfig, SystemDiagnosticsInfo, ThemePreference } from '../lib/types';
   import AiProviderPanel from '../components/settings/AiProviderPanel.svelte';
   import AlertsSettingsTab from '../components/settings/AlertsSettingsTab.svelte';
@@ -12,6 +12,8 @@
   import GeneralSettingsTab from '../components/settings/GeneralSettingsTab.svelte';
   import ObsSettingsTab from '../components/settings/ObsSettingsTab.svelte';
   import RecordingRulesTab from '../components/settings/RecordingRulesTab.svelte';
+  import SettingsSaveBar from '../components/settings/SettingsSaveBar.svelte';
+  import SettingsSidebar from '../components/settings/SettingsSidebar.svelte';
   import StudioEditingTab from '../components/settings/StudioEditingTab.svelte';
   import SystemSettingsTab from '../components/settings/SystemSettingsTab.svelte';
 
@@ -45,26 +47,50 @@
     onOpenWizard
   }: Props = $props();
 
-  const validTabIds = ['Geral', 'OBS', 'Gravação', 'Estúdio', 'IA', 'Destino', 'Alertas', 'Sistema'];
-  let activeTab = $state('Geral');
+  const validTabIds: SettingsTabId[] = ['Geral', 'OBS', 'Gravação', 'Estúdio', 'IA', 'Destino', 'Alertas', 'Sistema'];
+  let activeTab = $state<SettingsTabId>('Geral');
   let draft = $state<AppConfig>(cloneConfig(DEFAULT_CONFIG));
+  let baselineSnapshot = $state(JSON.stringify(DEFAULT_CONFIG));
   let lastSyncedRevision = $state(-1);
 
-  const tabDefs = $derived<{ id: string; label: string }[]>([
-    { id: 'Geral', label: t.settings.tabs.general },
-    ...(draft.mode === 'creator' ? [] : [{ id: 'OBS', label: t.settings.tabs.obs }]),
-    { id: 'Gravação', label: t.settings.tabs.recording },
-    { id: 'Estúdio', label: resolvedLang === 'en' ? 'Studio' : 'Estúdio' },
-    { id: 'IA', label: t.settings.tabs.ai },
-    { id: 'Destino', label: t.settings.tabs.destination },
-    { id: 'Alertas', label: t.settings.tabs.alerts },
-    { id: 'Sistema', label: t.settings.tabs.system }
-  ]);
+  const labelFor = $derived((id: SettingsTabId): string => {
+    switch (id) {
+      case 'Geral':
+        return t.settings.tabs.general;
+      case 'OBS':
+        return t.settings.tabs.obs;
+      case 'Gravação':
+        return t.settings.tabs.recording;
+      case 'Estúdio':
+        return resolvedLang === 'en' ? 'Studio' : 'Estúdio';
+      case 'IA':
+        return t.settings.tabs.ai;
+      case 'Destino':
+        return t.settings.tabs.destination;
+      case 'Alertas':
+        return t.settings.tabs.alerts;
+      case 'Sistema':
+        return t.settings.tabs.system;
+    }
+  });
+
+  const tabDefs = $derived(
+    SETTINGS_TABS_META.filter((m) => !(draft.mode === 'creator' && m.id === 'OBS')).map((meta) => ({
+      id: meta.id,
+      label: labelFor(meta.id),
+      meta
+    }))
+  );
+
+  const currentTabMeta = $derived(
+    SETTINGS_TABS_META.find((m) => m.id === activeTab) ?? SETTINGS_TABS_META[0]
+  );
 
   let obsPassword = $state('');
   let aiApiKey = $state('');
   let webhookUrl = $state('');
   let launchArgsText = $state('');
+  let baselineArgs = $state('');
   let installingFfmpeg = $state(false);
   let ffmpegNotice = $state<string | null>(null);
   let ffmpegError = $state<string | null>(null);
@@ -73,25 +99,35 @@
   let saveError = $state<string | null>(null);
   let sysInfo = $state<SystemDiagnosticsInfo | null>(null);
 
+  const isDirty = $derived(
+    JSON.stringify(draft) !== baselineSnapshot ||
+      launchArgsText !== baselineArgs ||
+      obsPassword.length > 0 ||
+      aiApiKey.length > 0 ||
+      webhookUrl.length > 0
+  );
+
   $effect(() => {
-    if (initialTab && validTabIds.includes(initialTab)) {
-      activeTab = initialTab;
+    if (initialTab && validTabIds.includes(initialTab as SettingsTabId)) {
+      activeTab = initialTab as SettingsTabId;
     }
   });
 
-  // Reset hidden OBS tab when switching to Creator-only mode.
   $effect(() => {
     if (draft.mode === 'creator' && activeTab === 'OBS') {
       activeTab = 'Geral';
     }
   });
 
-  // Only resync draft when a fresh server config revision arrives (never wipe unsaved edits on language toggle).
   $effect(() => {
     if (configRevision !== lastSyncedRevision) {
       lastSyncedRevision = configRevision;
-      draft = cloneConfig(config);
-      launchArgsText = config.obs.launch_args.join(' ');
+      const cloned = cloneConfig(config);
+      draft = cloned;
+      baselineSnapshot = JSON.stringify(cloned);
+      const args = config.obs.launch_args.join(' ');
+      launchArgsText = args;
+      baselineArgs = args;
     }
   });
 
@@ -102,6 +138,26 @@
       // ignore if unavailable
     }
   });
+
+  async function selectTab(tabId: SettingsTabId, sectionId?: string) {
+    activeTab = tabId;
+    if (sectionId) {
+      await tick();
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  function discardChanges() {
+    const cloned = cloneConfig(config);
+    draft = cloned;
+    baselineSnapshot = JSON.stringify(cloned);
+    launchArgsText = config.obs.launch_args.join(' ');
+    baselineArgs = launchArgsText;
+    obsPassword = '';
+    aiApiKey = '';
+    webhookUrl = '';
+    saveError = null;
+  }
 
   function handleLanguageSelect(next: LanguagePreference) {
     onLanguageChange(next);
@@ -124,6 +180,8 @@
     cfg.rules.split_interval_mins = Math.round(num(cfg.rules.split_interval_mins, 60, 0));
     cfg.rules.short_tail_merge_mins = Math.round(num(cfg.rules.short_tail_merge_mins, 15, 0));
     cfg.rules.min_session_discard_secs = Math.round(num(cfg.rules.min_session_discard_secs, 120, 0));
+    cfg.rules.afk_guard_mins = Math.round(num(cfg.rules.afk_guard_mins, 15, 1, 240));
+    cfg.rules.long_recording_reminder_mins = Math.round(num(cfg.rules.long_recording_reminder_mins, 90, 15, 600));
     cfg.rules.disk_guard_min_gb = Math.round(num(cfg.rules.disk_guard_min_gb, 10, 0));
     cfg.rules.max_app_storage_gb = Math.round(num(cfg.rules.max_app_storage_gb, 0, 0));
     cfg.rules.retention_days_after_upload = Math.round(num(cfg.rules.retention_days_after_upload, 0, 0));
@@ -136,6 +194,7 @@
     cfg.ai.frame_count = Math.round(num(cfg.ai.frame_count, 12, 1, 30));
     cfg.ai.memory_episodes_count = Math.round(num(cfg.ai.memory_episodes_count, 5, 0, 20));
     cfg.editing.short_max_duration_secs = Math.round(num(cfg.editing.short_max_duration_secs, 180, 15, 600));
+    cfg.editing.afk_min_secs = Math.round(num(cfg.editing.afk_min_secs, 60, 15, 3600));
     cfg.editing.lower_third_duration_secs = Math.round(num(cfg.editing.lower_third_duration_secs, 6, 2, 30));
     cfg.editing.silence_noise_db = Math.round(num(cfg.editing.silence_noise_db, -35, -80, -5));
     cfg.editing.min_silence_secs = num(cfg.editing.min_silence_secs, 1.2, 0.2, 15);
@@ -193,127 +252,128 @@
 
 <section class="anim-float-in flex flex-col gap-6">
   <div class="flex flex-wrap items-center justify-between gap-4">
-    <h1 class="sr-font-display text-3xl font-bold tracking-tight">{t.settings.title}</h1>
-
-    <div class="flex items-center gap-3">
-      {#if notice}
-        <span class="sr-font-display flex items-center gap-1.5 text-xs font-semibold" style="color: var(--sr-success)">
-          <Check size={14} />
-          {notice}
-        </span>
-      {/if}
-      {#if saveError}
-        <span class="sr-font-display flex items-center gap-1.5 text-xs font-semibold" style="color: var(--sr-error)">
-          <AlertTriangle size={14} />
-          {saveError}
-        </span>
-      {/if}
-      <button
-        type="button"
-        onclick={save}
-        disabled={saving}
-        class="sr-spring sr-font-display cursor-pointer rounded-full px-6 py-2.5 text-xs font-semibold text-white hover:-translate-y-0.5"
-        style="background: var(--sr-accent); box-shadow: 0 10px 24px -8px var(--sr-accent-glow);"
-      >
-        {saving ? t.common.saving : t.common.save}
-      </button>
+    <div>
+      <h1 class="sr-font-display text-3xl font-bold tracking-tight">{t.settings.title}</h1>
+      <p class="mt-0.5 text-xs" style="color: var(--sr-text-muted)">
+        {resolvedLang === 'en'
+          ? 'Search or pick a category on the left to configure SeshReel.'
+          : 'Busque ou escolha uma categoria ao lado para encontrar qualquer configuração.'}
+      </p>
     </div>
+    <button
+      type="button"
+      onclick={save}
+      disabled={saving}
+      class="sr-spring sr-font-display cursor-pointer rounded-full px-6 py-2.5 text-xs font-semibold text-white hover:-translate-y-0.5 disabled:opacity-60"
+      style="background: var(--sr-accent); box-shadow: 0 10px 24px -8px var(--sr-accent-glow);"
+    >
+      {saving ? t.common.saving : t.common.save}
+    </button>
   </div>
 
-  <!-- Category pills -->
-  <div class="flex flex-wrap gap-1.5">
-    {#each tabDefs as tabItem}
-      <button
-        type="button"
-        onclick={() => (activeTab = tabItem.id)}
-        class="sr-spring sr-font-display cursor-pointer rounded-full px-4 py-2 text-xs font-semibold"
-        style={activeTab === tabItem.id
-          ? 'background: var(--sr-accent); color: #fff; box-shadow: 0 6px 18px -6px var(--sr-accent-glow);'
-          : 'background: var(--sr-surface-low); color: var(--sr-text-muted); border: 1px solid var(--sr-border);'}
-      >
-        {tabItem.label}
-      </button>
-    {/each}
-  </div>
+  <div class="grid gap-6 lg:grid-cols-[260px_1fr]">
+    <SettingsSidebar
+      tabs={tabDefs}
+      {activeTab}
+      mode={draft.mode}
+      {resolvedLang}
+      onSelectTab={selectTab}
+    />
 
-  <div class="sr-glass flex flex-col gap-6 rounded-3xl p-7">
-    {#if activeTab === 'Geral'}
-      <GeneralSettingsTab
-        bind:draft
-        {theme}
-        {langPref}
-        {resolvedLang}
-        {t}
-        {sysInfo}
-        {installingFfmpeg}
-        {ffmpegNotice}
-        {ffmpegError}
-        {onThemeChange}
-        onLanguageSelect={handleLanguageSelect}
-        onInstallFfmpeg={handleInstallFfmpeg}
-        {onOpenWizard}
-        onAppliedModeDefaults={() => {
-          notice = 'Padrões do modo aplicados (clique em Salvar).';
-          setTimeout(() => (notice = null), 2600);
-        }}
-      />
+    <div class="flex min-w-0 flex-col gap-5">
+      <div class="sr-glass flex flex-col gap-6 rounded-3xl p-6 md:p-7">
+        <header class="border-b pb-4" style="border-color: var(--sr-border)">
+          <h2 class="sr-font-display text-xl font-bold tracking-tight">
+            {labelFor(activeTab)}
+          </h2>
+          <p class="mt-0.5 text-xs" style="color: var(--sr-text-muted)">
+            {resolvedLang === 'en' ? currentTabMeta.subtitleEn : currentTabMeta.subtitlePt}
+          </p>
+        </header>
 
-    {:else if activeTab === 'OBS'}
-      <ObsSettingsTab
-        bind:draft
-        bind:obsPassword
-        bind:launchArgsText
-        {secretsConfigured}
-        {resolvedLang}
-        {sysInfo}
-      />
-
-    {:else if activeTab === 'Gravação'}
-      <RecordingRulesTab bind:draft />
-
-    {:else if activeTab === 'Estúdio'}
-      <StudioEditingTab bind:draft {resolvedLang} />
-
-    {:else if activeTab === 'IA'}
-      <AiProviderPanel bind:draft bind:aiApiKey {secretsConfigured} />
-
-      <div class="grid gap-2 border-t pt-5" style="border-color: var(--sr-border)">
-        <div class="flex items-center justify-between">
-          <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
-            {t.settings.systemPrompt} (Metadados)
-          </span>
-          <ConfirmButton
-            label={t.common.resetDefault}
-            confirmLabel="Restaurar?"
-            danger={false}
-            onConfirm={() => {
-              draft.ai.system_prompt = defaultSystemPromptFor(resolvedLang);
+        {#if activeTab === 'Geral'}
+          <GeneralSettingsTab
+            bind:draft
+            {theme}
+            {langPref}
+            {resolvedLang}
+            {t}
+            {sysInfo}
+            {installingFfmpeg}
+            {ffmpegNotice}
+            {ffmpegError}
+            {onThemeChange}
+            onLanguageSelect={handleLanguageSelect}
+            onInstallFfmpeg={handleInstallFfmpeg}
+            {onOpenWizard}
+            onAppliedModeDefaults={() => {
+              notice = 'Padrões do modo aplicados (clique em Salvar).';
+              setTimeout(() => (notice = null), 2600);
             }}
-            class="sr-spring sr-font-display cursor-pointer rounded-full px-3 py-1 text-[11px] font-semibold"
           />
-        </div>
-        <textarea
-          bind:value={draft.ai.system_prompt}
-          rows="7"
-          class="sr-font-mono rounded-2xl px-4 py-3 text-xs leading-relaxed outline-none"
-          style="background: var(--sr-surface-low); border: 1px solid var(--sr-border); color: var(--sr-text)"
-        ></textarea>
+        {:else if activeTab === 'OBS'}
+          <ObsSettingsTab
+            bind:draft
+            bind:obsPassword
+            bind:launchArgsText
+            {secretsConfigured}
+            {resolvedLang}
+            {sysInfo}
+          />
+        {:else if activeTab === 'Gravação'}
+          <RecordingRulesTab bind:draft />
+        {:else if activeTab === 'Estúdio'}
+          <StudioEditingTab bind:draft {resolvedLang} />
+        {:else if activeTab === 'IA'}
+          <AiProviderPanel bind:draft bind:aiApiKey {secretsConfigured} />
+
+          <div class="grid gap-2 border-t pt-5" style="border-color: var(--sr-border)">
+            <div class="flex items-center justify-between">
+              <span class="sr-font-display text-xs font-semibold uppercase tracking-wider" style="color: var(--sr-text-muted)">
+                {t.settings.systemPrompt} (Metadados)
+              </span>
+              <ConfirmButton
+                label={t.common.resetDefault}
+                confirmLabel="Restaurar?"
+                danger={false}
+                onConfirm={() => {
+                  draft.ai.system_prompt = defaultSystemPromptFor(resolvedLang);
+                }}
+                class="sr-spring sr-font-display cursor-pointer rounded-full px-3 py-1 text-[11px] font-semibold"
+              />
+            </div>
+            <textarea
+              bind:value={draft.ai.system_prompt}
+              rows="7"
+              class="sr-font-mono rounded-2xl px-4 py-3 text-xs leading-relaxed outline-none"
+              style="background: var(--sr-surface-low); border: 1px solid var(--sr-border); color: var(--sr-text)"
+            ></textarea>
+          </div>
+        {:else if activeTab === 'Destino'}
+          <DestinationSettingsTab bind:draft {t} />
+        {:else if activeTab === 'Alertas'}
+          <AlertsSettingsTab bind:draft bind:webhookUrl {secretsConfigured} />
+        {:else if activeTab === 'Sistema'}
+          <SystemSettingsTab
+            {sysInfo}
+            {installingFfmpeg}
+            {ffmpegNotice}
+            {ffmpegError}
+            onInstallFfmpeg={handleInstallFfmpeg}
+          />
+        {/if}
       </div>
 
-    {:else if activeTab === 'Destino'}
-      <DestinationSettingsTab bind:draft {t} />
-
-    {:else if activeTab === 'Alertas'}
-      <AlertsSettingsTab bind:draft bind:webhookUrl {secretsConfigured} />
-
-    {:else if activeTab === 'Sistema'}
-      <SystemSettingsTab
-        {sysInfo}
-        {installingFfmpeg}
-        {ffmpegNotice}
-        {ffmpegError}
-        onInstallFfmpeg={handleInstallFfmpeg}
+      <SettingsSaveBar
+        dirty={isDirty}
+        {saving}
+        {notice}
+        {saveError}
+        saveLabel={t.common.save}
+        savingLabel={t.common.saving}
+        onSave={save}
+        onDiscard={discardChanges}
       />
-    {/if}
+    </div>
   </div>
 </section>

@@ -146,6 +146,42 @@ export const queueApi = {
       ? tauriCall<RecoverableRecording[]>('scan_recoverable_recordings')
       : httpRequest<RecoverableRecording[]>('/api/recovery/orphans'),
 
+  openRecoverableFile: (filePath: string) =>
+    isTauri()
+      ? tauriCall<{ opened: boolean }>('open_recoverable_file', { file_path: filePath })
+      : httpRequest<{ opened: boolean }>('/api/recovery/open', {
+          method: 'POST',
+          body: JSON.stringify({ file_path: filePath })
+        }),
+
+  deleteRecoverableFile: (filePath: string) =>
+    isTauri()
+      ? tauriCall<{ deleted: boolean }>('delete_recoverable_file', { file_path: filePath })
+      : httpRequest<{ deleted: boolean }>('/api/recovery/delete', {
+          method: 'POST',
+          body: JSON.stringify({ file_path: filePath })
+        }),
+
+  mergeRecoverableRecordings: (params: {
+    filePaths: string[];
+    gameId?: number | null;
+    deleteOriginals?: boolean;
+  }) =>
+    isTauri()
+      ? tauriCall<{ merged: boolean; episode_id: string }>('merge_recoverable_recordings', {
+          file_paths: params.filePaths,
+          game_id: params.gameId ?? null,
+          delete_originals: params.deleteOriginals ?? false
+        })
+      : httpRequest<{ merged: boolean; episode_id: string }>('/api/recovery/merge', {
+          method: 'POST',
+          body: JSON.stringify({
+            file_paths: params.filePaths,
+            game_id: params.gameId ?? null,
+            delete_originals: params.deleteOriginals ?? false
+          })
+        }),
+
   importVideo: (params: {
     filePath: string;
     gameId?: number | null;

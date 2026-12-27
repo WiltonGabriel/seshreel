@@ -97,14 +97,17 @@ class QuotaRepository(
         )
     }
 
+    private data class DailyAiStats(
+        val requests: Int,
+        val inputTokens: Long,
+        val outputTokens: Long,
+        val totalTokens: Long,
+        val quotaErrors: Int
+    )
+
     private fun loadAiSummaryFromDb(): AiQuotaSummary {
         val date = todayLocalDate()
-        var requestsToday = 0
-        var inputToday = 0L
-        var outputToday = 0L
-        var totalToday = 0L
-        var quotaErrors = 0
-        db.readableDatabase.rawQuery(
+        val stats = db.readableDatabase.rawQuery(
             """
             SELECT COUNT(*),
                    COALESCE(SUM(input_tokens), 0),
@@ -116,40 +119,42 @@ class QuotaRepository(
             arrayOf(date)
         ).use { c ->
             if (c.moveToFirst()) {
-                requestsToday = c.getInt(0)
-                inputToday = c.getLong(1)
-                outputToday = c.getLong(2)
-                totalToday = c.getLong(3)
-                quotaErrors = c.getInt(4)
+                DailyAiStats(
+                    requests = c.getInt(0),
+                    inputTokens = c.getLong(1),
+                    outputTokens = c.getLong(2),
+                    totalTokens = c.getLong(3),
+                    quotaErrors = c.getInt(4)
+                )
+            } else {
+                DailyAiStats(0, 0L, 0L, 0L, 0)
             }
         }
 
-        var totalAllTime = 0L
-        db.readableDatabase.rawQuery(
+        val totalAllTime = db.readableDatabase.rawQuery(
             "SELECT COALESCE(SUM(total_tokens), 0) FROM ai_usage_ledger",
             null
         ).use { c ->
-            if (c.moveToFirst()) totalAllTime = c.getLong(0)
+            if (c.moveToFirst()) c.getLong(0) else 0L
         }
 
-        var lastQuotaErr: String? = null
-        db.readableDatabase.rawQuery(
+        val lastQuotaErr = db.readableDatabase.rawQuery(
             "SELECT error_message FROM ai_usage_ledger WHERE usage_date = ? AND status = 'quota_exceeded' ORDER BY id DESC LIMIT 1",
             arrayOf(date)
         ).use { c ->
-            if (c.moveToFirst()) lastQuotaErr = c.getStringOrNull(0)
+            if (c.moveToFirst()) c.getStringOrNull(0) else null
         }
 
         return AiQuotaSummary(
             date = date,
             activeModel = activeModelProvider(),
-            requestsToday = requestsToday,
-            inputTokensToday = inputToday,
-            outputTokensToday = outputToday,
-            totalTokensToday = totalToday,
+            requestsToday = stats.requests,
+            inputTokensToday = stats.inputTokens,
+            outputTokensToday = stats.outputTokens,
+            totalTokensToday = stats.totalTokens,
             totalTokensAllTime = totalAllTime,
-            quotaExhausted = quotaErrors > 0,
-            quotaErrorsToday = quotaErrors,
+            quotaExhausted = stats.quotaErrors > 0,
+            quotaErrorsToday = stats.quotaErrors,
             lastQuotaError = lastQuotaErr
         )
     }

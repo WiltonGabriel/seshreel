@@ -232,6 +232,7 @@ async fn health_games_hooks_and_diagnostics_endpoints_work() {
 
     // Quota returns AI token/quota summary
     let res = app
+        .clone()
         .oneshot(Request::builder().uri("/api/quota").body(Body::empty()).unwrap())
         .await
         .unwrap();
@@ -239,4 +240,32 @@ async fn health_games_hooks_and_diagnostics_endpoints_work() {
     let qta_bytes = res.into_body().collect().await.unwrap().to_bytes();
     let qta_text = String::from_utf8(qta_bytes.to_vec()).unwrap();
     assert!(qta_text.contains("\"ai\""));
+
+    // Recovery open / delete endpoints respond cleanly
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/recovery/open")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"file_path":"/tmp/sample.mp4"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/recovery/delete")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"file_path":"/tmp/sample.mp4"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
 }

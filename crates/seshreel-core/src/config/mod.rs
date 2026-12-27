@@ -8,7 +8,7 @@ pub mod ui;
 pub use ai::{AiConfig, AiProviderKind, CliPreset};
 pub use destination::{DestinationConfig, DestinationMode, FolderLayout, YoutubePrivacy};
 pub use obs::ObsConfig;
-pub use rules::{PostRecordEditMode, RecordingRulesConfig, StorageLimitAction};
+pub use rules::{AfkRecordingAction, PostRecordEditMode, RecordingRulesConfig, StorageLimitAction};
 pub use studio::{EditingConfig, EditingPreset, ThumbnailConfig, ThumbnailStyle, VideoFormatOverride};
 pub use ui::{LanguagePreference, NotificationConfig, ThemePreference, UiConfig};
 
@@ -101,8 +101,16 @@ mod tests {
         assert_eq!(cfg.destination.mode, DestinationMode::Local);
         assert_eq!(cfg.ai.frame_count, 12);
         assert_eq!(cfg.editing.preset, EditingPreset::Basic);
+        assert!(!cfg.editing.trim_silence_edges);
+        assert!(!cfg.editing.normalize_audio);
         assert!(cfg.editing.cut_afk_freeze);
         assert_eq!(cfg.editing.afk_min_secs, 60);
+        assert!(cfg.editing.show_afk_trim_summary);
+        assert!(cfg.rules.afk_guard_enabled);
+        assert_eq!(cfg.rules.afk_guard_mins, 15);
+        assert_eq!(cfg.rules.afk_guard_action, AfkRecordingAction::Notify);
+        assert!(cfg.rules.long_recording_reminder_enabled);
+        assert_eq!(cfg.rules.long_recording_reminder_mins, 90);
     }
 
     #[test]

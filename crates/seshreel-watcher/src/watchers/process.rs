@@ -82,8 +82,8 @@ pub fn spawn_process_watcher(
                 }
                 if matched_now.contains(&game.id) {
                     missing_since.remove(&game.id);
-                    if !active.contains_key(&game.id) {
-                        active.insert(game.id, game.name.clone());
+                    if let std::collections::hash_map::Entry::Vacant(e) = active.entry(game.id) {
+                        e.insert(game.name.clone());
                         let _ = tx
                             .send(WatcherEvent::GameStarted {
                                 game_id: game.id,
@@ -301,7 +301,7 @@ pub fn list_running_candidates() -> Vec<RunningProcessCandidate> {
         });
     }
 
-    out.sort_by(|a, b| a.executable.to_lowercase().cmp(&b.executable.to_lowercase()));
+    out.sort_by_key(|a| a.executable.to_lowercase());
     out.truncate(60);
     out
 }

@@ -21,7 +21,7 @@
 
   const editOpts: { id: EditingPreset; label: string; desc: string }[] = [
     { id: 'none', label: 'Nenhuma', desc: 'Original intacto' },
-    { id: 'basic', label: 'Básica', desc: 'Bordas, AFK/loading + voz' },
+    { id: 'basic', label: 'Básica', desc: 'Corta tela parada (AFK)' },
     { id: 'polished', label: 'Polida', desc: 'Ruído, pausas e tarja' },
     { id: 'ai_directed', label: 'IA', desc: 'Cortes guiados por IA' }
   ];

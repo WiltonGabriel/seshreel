@@ -128,6 +128,24 @@ pub trait CoordinatorHandle: Send + Sync {
     async fn scan_recoverable_recordings(&self) -> Result<Vec<RecoverableRecording>, AppError> {
         Ok(Vec::new())
     }
+    async fn open_recoverable_file(&self, _file_path: PathBuf) -> Result<(), AppError> {
+        Ok(())
+    }
+    async fn delete_recoverable_file(&self, _file_path: PathBuf) -> Result<(), AppError> {
+        Ok(())
+    }
+    async fn merge_recoverable_recordings(
+        &self,
+        _file_paths: Vec<PathBuf>,
+        _game_id: Option<i64>,
+        _delete_originals: bool,
+    ) -> Result<String, AppError> {
+        Err(AppError::system(
+            "merge_unavailable",
+            "Serviço de união de vídeos não conectado",
+            "Reinicie o SeshReel.",
+        ))
+    }
     async fn episode_progress_map(&self) -> HashMap<String, EpisodeLiveProgress> {
         HashMap::new()
     }

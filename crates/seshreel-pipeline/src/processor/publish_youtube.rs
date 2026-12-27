@@ -186,7 +186,7 @@ pub(crate) async fn finalize_youtube_publish(
                                         p.percent = pct;
                                         p.speed = Some(format!("{mbps:.1} MB/s"));
                                         p.eta_secs = eta;
-                                        p.output_size_bytes = uploaded as u64;
+                                        p.output_size_bytes = uploaded;
                                     })
                                     .await;
                             });
@@ -242,7 +242,7 @@ pub(crate) async fn finalize_youtube_publish(
                                     p.percent = pct;
                                     p.speed = Some(format!("{mbps:.1} MB/s"));
                                     p.eta_secs = eta;
-                                    p.output_size_bytes = uploaded as u64;
+                                    p.output_size_bytes = uploaded;
                                 })
                                 .await;
                         });

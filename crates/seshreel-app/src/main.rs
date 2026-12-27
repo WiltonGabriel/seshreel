@@ -67,6 +67,7 @@ async fn run_daemon(
     let _disk_guard = coordinator.clone().spawn_disk_guard_loop();
     let _auto_exit = coordinator.clone().spawn_auto_exit_loop();
     let _obs_watchdog = coordinator.clone().spawn_obs_watchdog_loop();
+    let _recording_guards = coordinator.clone().spawn_recording_guards_loop();
     let mut shutdown_rx = coordinator.subscribe_shutdown();
 
     // Start passive process watcher (zero injection).

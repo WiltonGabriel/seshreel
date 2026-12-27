@@ -16,10 +16,20 @@
     appMode?: AppMode;
     t: TranslationDict;
     errorCount?: number;
+    isRecording?: boolean;
+    isFinalizing?: boolean;
     onSelect: (tab: NavTab) => void;
   }
 
-  let { active, appMode = 'obs', t, errorCount = 0, onSelect }: Props = $props();
+  let {
+    active,
+    appMode = 'obs',
+    t,
+    errorCount = 0,
+    isRecording = false,
+    isFinalizing = false,
+    onSelect
+  }: Props = $props();
 
   const items = $derived<{ id: NavTab; label: string; icon: typeof Layers }[]>([
     { id: 'fila', label: t.nav.fila, icon: Layers },
@@ -51,6 +61,20 @@
       >
         <item.icon size={15} strokeWidth={active === item.id ? 2.3 : 2} />
         <span>{item.label}</span>
+
+        {#if item.id === 'fila' && isRecording}
+          <span
+            class="anim-rec-pulse inline-flex h-2.5 w-2.5 shrink-0 rounded-full"
+            style="background: var(--sr-coral)"
+            aria-label="Gravando"
+          ></span>
+        {:else if item.id === 'fila' && isFinalizing}
+          <span
+            class="inline-flex h-2 w-2 shrink-0 rounded-full"
+            style="background: {active === 'fila' ? '#fff' : 'var(--sr-accent)'}"
+            aria-label="Finalizando"
+          ></span>
+        {/if}
 
         {#if item.id === 'logs' && errorCount > 0 && active !== item.id}
           <span
