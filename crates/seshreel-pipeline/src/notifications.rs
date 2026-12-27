@@ -45,6 +45,7 @@ pub fn send_desktop_notification(title: &str, body: &str, is_error: bool) {
 
     #[cfg(target_os = "windows")]
     {
+        let _ = is_error;
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let t = title.replace('\'', "''");
